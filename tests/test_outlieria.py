@@ -161,6 +161,16 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertIn(">10</text>", markup)
         self.assertIn("valores nos eixos", markup)
 
+    def test_scatter_uses_smaller_ticks_for_manganese(self):
+        result = pd.DataFrame([
+            {"source_row": 2, "value": 0.0, "final_status": "atenção", "graph_crop": "L01", "point_id": "P1"},
+            {"source_row": 3, "value": 100.0, "final_status": "outlier", "graph_crop": "L01", "point_id": "P2"},
+        ])
+        with patch.object(app.st, "markdown") as render_markdown:
+            app.render_scatter(result, y_domain=(0.0, 100.0), element_name="MN")
+        markup = render_markdown.call_args.args[0]
+        self.assertIn(">5</text>", markup)
+
     @unittest.skipUnless(app.LOF_AVAILABLE, "scikit-learn não está instalado neste ambiente")
     def test_lof_compares_2026_batch_with_historical_distribution_without_id(self):
         rows = []

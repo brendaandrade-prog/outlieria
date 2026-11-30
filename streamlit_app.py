@@ -1164,7 +1164,7 @@ def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_
     return record, message
 
 
-def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = None) -> None:
+def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = None, element_name: str | None = None) -> None:
     """Renderiza dispersão em SVG, sem Altair, Plotly ou dependências de gráfico."""
     visible_statuses = {"atenção", "outlier confirmado", "outlier estatístico", "anomalia temporal", "anomalia espacial", "outlier"}
     points = result[result.get("final_status", pd.Series(index=result.index, dtype=object)).isin(visible_statuses)].dropna(subset=["source_row", "value"]).copy()
@@ -1213,6 +1213,10 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
         # Procura aproximadamente sete marcações, evitando tanto um eixo
         # vazio quanto uma sequência excessivamente carregada de rótulos.
         step = min(axis_steps, key=lambda candidate: abs(span / candidate - 7))
+        if normalise_header_key(element_name or "") in {"MN", "MANGANES"}:
+            # Manganês costuma ficar visualmente comprimido quando o eixo
+            # arredonda para intervalos de 10 ou 50; mantemos marcações de 5.
+            step = min(step, 5.0)
         axis_min = math.floor(raw_min / step) * step
         axis_max = math.ceil(raw_max / step) * step
         if axis_min == axis_max: axis_max = axis_min + step
@@ -1682,7 +1686,7 @@ def main():
             if not chart.empty:
                 element_values = pd.to_numeric(result.loc[result.element == element, "value"], errors="coerce").dropna()
                 y_domain = (float(element_values.min()), float(element_values.max())) if not element_values.empty else None
-                render_scatter(chart, y_domain=y_domain)
+                render_scatter(chart, y_domain=y_domain, element_name=element)
                 st.markdown("<div class='section-kicker' style='margin-top:18px'>02 / posição espacial</div><h3 style='margin-top:4px'>Onde estão os pontos selecionados</h3><p class='lead' style='font-size:12px'>Use a roda do mouse para aproximar ou afastar e arraste o mapa para navegar. A imagem de satélite Esri aparece ao fundo, com o limite do SHP e os pontos analíticos sobrepostos.</p>", unsafe_allow_html=True)
                 render_spatial_map(chart, polygons=selected_polygons)
         with c2:
