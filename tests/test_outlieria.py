@@ -133,12 +133,18 @@ class OutlieriaSpatialTests(unittest.TestCase):
         with patch.object(app.components, "html") as render_html:
             app.render_spatial_map(result, polygons=[polygon])
         markup = render_html.call_args.args[0]
-        self.assertIn('id="spatial-map-fixed"', markup)
-        self.assertIn('id="spatial-map-content" clip-path="url(#spatial-map-clip)"', markup)
-        self.assertLess(markup.index('id="spatial-map-content"'), markup.index('<polyline'))
-        self.assertLess(markup.index('id="spatial-map-content"'), markup.index('<line'))
-        self.assertIn("translate(${tx} ${ty}) translate(", markup)
-        self.assertIn("pointerdown", markup)
+        self.assertIn("https://unpkg.com/leaflet@1.9.4/dist/leaflet.css", markup)
+        self.assertIn("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js", markup)
+        self.assertIn("ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", markup)
+        self.assertIn("scrollWheelZoom:true", markup)
+        self.assertIn("dragging:true", markup)
+        self.assertIn("L.polygon", markup)
+        self.assertIn("L.circleMarker", markup)
+        self.assertIn("boundaryBounds", markup)
+        self.assertIn("boundaryBounds.isValid() ? boundaryBounds : pointBounds", markup)
+        self.assertIn("map.fitBounds", markup)
+        self.assertIn("padding:[48,48]", markup)
+        self.assertIn("CAMPO:", markup)
 
     @unittest.skipUnless(app.LOF_AVAILABLE, "scikit-learn não está instalado neste ambiente")
     def test_lof_compares_2026_batch_with_historical_distribution_without_id(self):

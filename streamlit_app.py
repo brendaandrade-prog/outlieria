@@ -1253,12 +1253,7 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
 
 
 def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | None = None, zoom: float = 1.0) -> None:
-    """Renderiza a posição geográfica dos pontos em escala aproximada de metros.
-
-    A longitude é convertida usando a latitude média da seleção e a latitude
-    usa o comprimento médio de um grau. A mesma escala é aplicada aos dois
-    eixos para preservar a proporção espacial entre os pontos.
-    """
+    """Renderiza um mapa navegável com satélite Esri, limite SHP e pontos."""
     visible_statuses = {"atenção", "outlier confirmado", "outlier estatístico", "anomalia temporal", "anomalia espacial", "outlier"}
     required = {"longitude", "latitude", "value"}
     if not required.issubset(result.columns):
@@ -1271,152 +1266,65 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
     if points.empty:
         return
 
-    width, height = 1100, 400
-    left, right, top, bottom = 78, 18, 18, 58
-    mean_lat = float(points["latitude"].mean())
-    lon0 = float(points["longitude"].mean())
-    lat0 = float(points["latitude"].mean())
-    meters_per_degree_lat = 110_540.0
-    meters_per_degree_lon = 111_320.0 * math.cos(math.radians(mean_lat))
-    points["x_m"] = (points["longitude"] - lon0) * meters_per_degree_lon
-    points["y_m"] = (points["latitude"] - lat0) * meters_per_degree_lat
-    boundary_rings = []
+    boundary_rings: list[list[list[float]]] = []
     for polygon in polygons or []:
         geometry = getattr(polygon, "geometry", None)
-        for shape in getattr(geometry, "geoms", [geometry]) if geometry is not None else []:
+        shapes = getattr(geometry, "geoms", [geometry]) if geometry is not None else []
+        for shape in shapes:
             if hasattr(shape, "exterior"):
-                ring = [
-                    ((float(x) - lon0) * meters_per_degree_lon, (float(y) - lat0) * meters_per_degree_lat)
-                    for x, y in shape.exterior.coords
-                ]
-                if ring:
+                ring = [[float(x), float(y)] for x, y in shape.exterior.coords]
+                if len(ring) >= 3:
                     boundary_rings.append(ring)
-    boundary_x = [x for ring in boundary_rings for x, _ in ring]
-    boundary_y = [y for ring in boundary_rings for _, y in ring]
-    # O enquadramento inicial é definido pelo limite da fazenda. Os pontos
-    # não podem expandir nem deslocar a janela, pois são apenas uma camada
-    # informativa dentro do mapa do SHP.
-    extent_x = boundary_x or list(points["x_m"])
-    extent_y = boundary_y or list(points["y_m"])
-    x_raw_min, x_raw_max = min(extent_x), max(extent_x)
-    y_raw_min, y_raw_max = min(extent_y), max(extent_y)
-    x_span = max(x_raw_max - x_raw_min, 1.0)
-    y_span = max(y_raw_max - y_raw_min, 1.0)
-    # Margem fixa do viewport: a moldura e a área de recorte não recebem a
-    # transformação de zoom; somente o limite e os pontos são ampliados juntos.
-    margin = max(x_span, y_span) * 0.18
-    base_x_min, base_x_max = x_raw_min - margin, x_raw_max + margin
-    base_y_min, base_y_max = y_raw_min - margin, y_raw_max + margin
-    zoom = max(float(zoom), 1.0)
-    center_x = (x_raw_min + x_raw_max) / 2
-    center_y = (y_raw_min + y_raw_max) / 2
-    x_min = center_x - (base_x_max - base_x_min) / (2 * zoom)
-    x_max = center_x + (base_x_max - base_x_min) / (2 * zoom)
-    y_min = center_y - (base_y_max - base_y_min) / (2 * zoom)
-    y_max = center_y + (base_y_max - base_y_min) / (2 * zoom)
-    plot_width, plot_height = width - left - right, height - top - bottom
-    scale = min(plot_width / (x_max - x_min), plot_height / (y_max - y_min))
-    map_width, map_height = (x_max - x_min) * scale, (y_max - y_min) * scale
-    offset_x, offset_y = left + (plot_width - map_width) / 2, top + (plot_height - map_height) / 2
-    def sx(value): return offset_x + (float(value) - x_min) * scale
-    def sy(value): return offset_y + (y_max - float(value)) * scale
 
-    colors = {"outlier confirmado": "#c94b35", "outlier estatístico": "#d8793e", "anomalia temporal": "#bd6b37", "anomalia espacial": "#7656a8", "outlier": "#d8793e", "atenção": "#b79b43"}
-    grid_parts = [f'<rect x="{offset_x:.1f}" y="{offset_y:.1f}" width="{map_width:.1f}" height="{map_height:.1f}" fill="#f1f5e8" fill-opacity="0.58" stroke="#aeb8ad"/>']
-    for fraction in (0.25, 0.5, 0.75):
-        gx = offset_x + map_width * fraction
-        gy = offset_y + map_height * fraction
-        grid_parts.append(f'<line x1="{gx:.1f}" x2="{gx:.1f}" y1="{offset_y:.1f}" y2="{offset_y + map_height:.1f}" stroke="#e5e8df"/>')
-        grid_parts.append(f'<line x1="{offset_x:.1f}" x2="{offset_x + map_width:.1f}" y1="{gy:.1f}" y2="{gy:.1f}" stroke="#e5e8df"/>')
-    grid_parts.append(f'<text x="{offset_x + map_width / 2:.1f}" y="{height - 12}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="9" fill="#7c8880">posição leste–oeste (m)</text>')
-    axis_label_x = max(38.0, offset_x - 28.0)
-    grid_parts.append(f'<text x="{axis_label_x:.1f}" y="{offset_y + map_height / 2:.1f}" text-anchor="middle" transform="rotate(-90 {axis_label_x:.1f} {offset_y + map_height / 2:.1f})" font-family="IBM Plex Mono, monospace" font-size="9" fill="#7c8880">posição norte–sul (m)</text>')
-    boundaries = "".join(
-        f'<polyline points="{" ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in ring)}" fill="#cbd4c4" fill-opacity="0.12" stroke="#91a18f" stroke-opacity="0.62" stroke-width="1.2" stroke-dasharray="4 3"/>'
-        for ring in boundary_rings
-    )
-
-    circles, tooltips = [], []
-    for point_index, (_, row) in enumerate(points.iterrows()):
-        status = str(row.get("final_status", "normal"))
-        color = colors.get(status, "#487c80")
-        px, py = sx(row["x_m"]), sy(row["y_m"])
-        tooltip_x, tooltip_y = min(px + 9, width - 166), max(py - 58, 4)
-        point_id = html.escape(str(row.get("point_id", row.get("source_row", ""))))
-        crop_name = html.escape(str(row.get("graph_crop", row.get("crop", ""))))
-        circles.append(f'<circle class="spatial-point spatial-point-{point_index}" cx="{px:.1f}" cy="{py:.1f}" r="5" fill="{color}" stroke="#fffdf8" stroke-width="1.5"/>')
-        tooltips.append(f'<g class="spatial-tooltip spatial-tooltip-{point_index}"><rect x="{tooltip_x:.1f}" y="{tooltip_y:.1f}" width="158" height="62" rx="5" fill="#ffffff" stroke="#dce1d1"/><text x="{tooltip_x + 9:.1f}" y="{tooltip_y + 14:.1f}" font-family="IBM Plex Mono, monospace" font-size="9" fill="#173638">Vértice / ID: {point_id}</text><text x="{tooltip_x + 9:.1f}" y="{tooltip_y + 27:.1f}" font-family="IBM Plex Mono, monospace" font-size="9" fill="#5d6d68">CAMPO: {crop_name}</text><text x="{tooltip_x + 9:.1f}" y="{tooltip_y + 40:.1f}" font-family="IBM Plex Mono, monospace" font-size="9" fill="#5d6d68">Valor: {float(row["value"]):.2f}</text><text x="{tooltip_x + 9:.1f}" y="{tooltip_y + 53:.1f}" font-family="IBM Plex Mono, monospace" font-size="8" fill="#7656a8">{html.escape(status)}</text></g>')
-    hover_rules = "".join(f'.outlieria-spatial-svg:has(.spatial-point-{index}:hover) .spatial-tooltip-{index}{{opacity:1}}' for index in range(len(circles)))
-    legend = '<g font-family="IBM Plex Mono, monospace" font-size="9"><circle cx="13" cy="28" r="4" fill="#b79b43"/><text x="23" y="31" fill="#6f7c76">atenção</text><circle cx="13" cy="48" r="4" fill="#d8793e"/><text x="23" y="51" fill="#6f7c76">outlier 2026</text><circle cx="13" cy="68" r="4" fill="#7656a8"/><text x="23" y="71" fill="#6f7c76">anomalia</text></g>'
-    spatial_html = f'''<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px;overflow:hidden">
-<svg id="outlieria-spatial-map" class="outlieria-spatial-svg" viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Mapa espacial dos pontos" style="overflow:hidden;cursor:zoom-in;touch-action:none">
-<style>.spatial-tooltip{{opacity:0;pointer-events:none;transition:opacity .12s;isolation:isolate;z-index:100}}{hover_rules}</style>
-<defs><clipPath id="spatial-map-clip" clipPathUnits="userSpaceOnUse"><rect x="{offset_x:.1f}" y="{offset_y:.1f}" width="{map_width:.1f}" height="{map_height:.1f}"/></clipPath></defs>
-<g id="spatial-map-fixed"><rect x="{offset_x:.1f}" y="{offset_y:.1f}" width="{map_width:.1f}" height="{map_height:.1f}" fill="#f1f5e8" fill-opacity="0.58" stroke="#aeb8ad"/></g>
-<g id="spatial-map-content" clip-path="url(#spatial-map-clip)">{"".join(grid_parts[1:])}{boundaries}{"".join(circles)}<g>{"".join(tooltips)}</g></g>{legend}
-</svg></div>
+    point_rows = [
+        {
+            "lat": float(row["latitude"]),
+            "lon": float(row["longitude"]),
+            "value": float(row["value"]),
+            "status": str(row.get("final_status", "normal")),
+            "point_id": str(row.get("point_id", row.get("source_row", ""))),
+            "crop": str(row.get("graph_crop", row.get("crop", ""))),
+        }
+        for _, row in points.iterrows()
+    ]
+    payload = json.dumps({"polygons": boundary_rings, "points": point_rows}, ensure_ascii=False).replace("</", "<\\\\/")
+    map_id = f"outlieria-satellite-map-{abs(hash(payload)) % 10**10}"
+    html_map = f'''<!doctype html>
+<html><head>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<style>html,body,#map{{height:100%;margin:0}}#map{{min-height:470px;background:#e9eee4;border:1px solid #dce1d1;border-radius:10px;overflow:hidden}}.leaflet-control-attribution{{font-size:9px}}.map-note{{position:absolute;z-index:500;left:12px;top:12px;background:rgba(255,253,248,.92);border:1px solid #dce1d1;border-radius:6px;padding:5px 8px;color:#36514d;font:600 10px IBM Plex Mono,monospace;pointer-events:none}}</style>
+</head><body><div id="map"><div class="map-note">SATÉLITE · limite SHP + pontos 2026</div></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script>
 (() => {{
-  const svg = document.getElementById('outlieria-spatial-map');
-  const content = document.getElementById('spatial-map-content');
-  let zoom = 1, tx = 0, ty = 0, dragging = false, lastX = 0, lastY = 0;
-  const viewWidth = {width}, viewHeight = {height};
-  const mapLeft = {offset_x:.4f}, mapTop = {offset_y:.4f}, mapWidth = {map_width:.4f}, mapHeight = {map_height:.4f};
-  const mapCenterX = mapLeft + mapWidth / 2, mapCenterY = mapTop + mapHeight / 2;
-  const clampPan = () => {{
-    const minX = mapLeft + mapWidth - (mapCenterX + zoom * (mapLeft + mapWidth - mapCenterX));
-    const maxX = mapLeft - (mapCenterX + zoom * (mapLeft - mapCenterX));
-    const minY = mapTop + mapHeight - (mapCenterY + zoom * (mapTop + mapHeight - mapCenterY));
-    const maxY = mapTop - (mapCenterY + zoom * (mapTop - mapCenterY));
-    tx = zoom <= 1 ? 0 : Math.max(minX, Math.min(maxX, tx));
-    ty = zoom <= 1 ? 0 : Math.max(minY, Math.min(maxY, ty));
-  }};
-  const updateTransform = () => content.setAttribute('transform', `translate(${{tx}} ${{ty}}) translate(${{mapCenterX}} ${{mapCenterY}}) scale(${{zoom}}) translate(${{-mapCenterX}} ${{-mapCenterY}})`);
-  svg.addEventListener('wheel', (event) => {{
-    event.preventDefault();
-    const rect = svg.getBoundingClientRect();
-    const x = (event.clientX - rect.left) * viewWidth / rect.width;
-    const y = (event.clientY - rect.top) * viewHeight / rect.height;
-    const nextZoom = Math.max(1, Math.min(8, zoom * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
-    const ratio = nextZoom / zoom;
-    tx = x - (x - tx - mapCenterX) * ratio - mapCenterX;
-    ty = y - (y - ty - mapCenterY) * ratio - mapCenterY;
-    zoom = nextZoom;
-    clampPan();
-    updateTransform();
-    svg.style.cursor = zoom > 1 ? 'grab' : 'zoom-in';
-  }}, {{ passive: false }});
-  svg.addEventListener('pointerdown', (event) => {{
-    if (zoom <= 1) return;
-    dragging = true;
-    lastX = event.clientX;
-    lastY = event.clientY;
-    svg.setPointerCapture(event.pointerId);
-    svg.style.cursor = 'grabbing';
-    event.preventDefault();
+  const data = {payload};
+  const map = L.map('{map_id}', {{zoomControl:true, preferCanvas:true, scrollWheelZoom:true, dragging:true, doubleClickZoom:true, boxZoom:true, keyboard:true}});
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
+    maxZoom: 19,
+    attribution: '&copy; Esri, Maxar, Earthstar Geographics, and the GIS User Community'
+  }}).addTo(map);
+  const boundaryBounds = L.latLngBounds([]);
+  const pointBounds = L.latLngBounds([]);
+  const colors = {{'atenção':'#d8b34b','outlier confirmado':'#d94b3f','outlier estatístico':'#e27b3f','anomalia temporal':'#bd6b37','anomalia espacial':'#8a69ba','outlier':'#e27b3f'}};
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>'"]/g, ch => ({{'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}}[ch]));
+  data.polygons.forEach((ring) => {{
+    const latlngs = ring.map(([lon, lat]) => [lat, lon]);
+    L.polygon(latlngs, {{color:'#f7f4eb', weight:2, opacity:.95, fillColor:'#cbdc9c', fillOpacity:.12, dashArray:'6 4'}}).addTo(map);
+    latlngs.forEach((latlng) => boundaryBounds.extend(latlng));
   }});
-  svg.addEventListener('pointermove', (event) => {{
-    if (!dragging) return;
-    const rect = svg.getBoundingClientRect();
-    tx += (event.clientX - lastX) * viewWidth / rect.width;
-    ty += (event.clientY - lastY) * viewHeight / rect.height;
-    clampPan();
-    lastX = event.clientX;
-    lastY = event.clientY;
-    updateTransform();
-    event.preventDefault();
+  data.points.forEach((point) => {{
+    const color = colors[point.status] || '#487c80';
+    const marker = L.circleMarker([point.lat, point.lon], {{radius:6, color:'#fffdf8', weight:1.5, fillColor:color, fillOpacity:.95}}).addTo(map);
+    marker.bindTooltip(`<b>Vértice / ID:</b> ${{escapeHtml(point.point_id)}}<br><b>CAMPO:</b> ${{escapeHtml(point.crop)}}<br><b>Valor:</b> ${{point.value.toFixed(2)}}<br><b>Status:</b> ${{escapeHtml(point.status)}}`, {{direction:'top', sticky:true, opacity:.98}});
+    pointBounds.extend([point.lat, point.lon]);
   }});
-  const stopDragging = (event) => {{
-    if (!dragging) return;
-    dragging = false;
-    if (event.pointerId !== undefined) svg.releasePointerCapture(event.pointerId);
-    svg.style.cursor = zoom > 1 ? 'grab' : 'zoom-in';
-  }};
-  svg.addEventListener('pointerup', stopDragging);
-  svg.addEventListener('pointercancel', stopDragging);
+  const viewBounds = boundaryBounds.isValid() ? boundaryBounds : pointBounds;
+  if (viewBounds.isValid()) map.fitBounds(viewBounds, {{padding:[48,48], maxZoom:17}});
+  else map.setView([-15.78, -47.93], 4);
+  L.control.scale({{imperial:false, position:'bottomleft'}}).addTo(map);
 }})();
-</script>'''
-    components.html(spatial_html, height=height + 18, scrolling=False)
+</script></body></html>'''
+    components.html(html_map, height=490, scrolling=False)
 
 
 def format_source_timestamp(value: object) -> str:
