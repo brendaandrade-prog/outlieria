@@ -1166,7 +1166,9 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
         return
     width, height = 1100, 280
     # Reserva uma coluna própria para a legenda, sem sobreposição com o gráfico.
-    left, right, top, bottom = 145, 16, 18, 72
+    # Reserva espaço suficiente para os nomes das lavouras e para o título do
+    # eixo X, especialmente quando os nomes são inclinados por haver muitos campos.
+    left, right, top, bottom = 145, 16, 18, 96
     # O eixo X é organizado em blocos por lavoura, preservando a ordem em que
     # as lavouras aparecem na planilha e delimitando visualmente cada região.
     if "graph_crop" in points.columns:
