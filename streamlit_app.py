@@ -1352,8 +1352,8 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
 <svg id="outlieria-spatial-map" class="outlieria-spatial-svg" viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Mapa espacial dos pontos" style="overflow:hidden;cursor:zoom-in;touch-action:none">
 <style>.spatial-tooltip{{opacity:0;pointer-events:none;transition:opacity .12s;isolation:isolate;z-index:100}}{hover_rules}</style>
 <defs><clipPath id="spatial-map-clip" clipPathUnits="userSpaceOnUse"><rect x="{offset_x:.1f}" y="{offset_y:.1f}" width="{map_width:.1f}" height="{map_height:.1f}"/></clipPath></defs>
-<g id="spatial-map-fixed">{"".join(grid_parts)}</g>
-<g id="spatial-map-content" clip-path="url(#spatial-map-clip)">{boundaries}{"".join(circles)}<g>{"".join(tooltips)}</g></g>{legend}
+<g id="spatial-map-fixed"><rect x="{offset_x:.1f}" y="{offset_y:.1f}" width="{map_width:.1f}" height="{map_height:.1f}" fill="#f1f5e8" fill-opacity="0.58" stroke="#aeb8ad"/></g>
+<g id="spatial-map-content" clip-path="url(#spatial-map-clip)">{"".join(grid_parts[1:])}{boundaries}{"".join(circles)}<g>{"".join(tooltips)}</g></g>{legend}
 </svg></div>
 <script>
 (() => {{

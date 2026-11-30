@@ -124,7 +124,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertTrue(hasattr(app, "render_spatial_map"))
         self.assertIn("polygons", app.render_spatial_map.__annotations__)
 
-    def test_spatial_map_keeps_boundary_fixed_and_clips_moving_points(self):
+    def test_spatial_map_keeps_viewport_fixed_and_moves_boundary_with_points(self):
         result = pd.DataFrame([{
             "longitude": 0.5, "latitude": 0.5, "value": 6.0,
             "final_status": "atenção", "point_id": "P1", "graph_crop": "L01",
@@ -136,6 +136,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertIn('id="spatial-map-fixed"', markup)
         self.assertIn('id="spatial-map-content" clip-path="url(#spatial-map-clip)"', markup)
         self.assertLess(markup.index('id="spatial-map-content"'), markup.index('<polyline'))
+        self.assertLess(markup.index('id="spatial-map-content"'), markup.index('<line'))
         self.assertIn("translate(${tx} ${ty}) translate(", markup)
         self.assertIn("pointerdown", markup)
 
