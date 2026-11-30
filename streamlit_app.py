@@ -1292,8 +1292,8 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
     html_map = f'''<!doctype html>
 <html><head>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-<style>html,body,#map{{height:100%;margin:0}}#map{{min-height:470px;background:#e9eee4;border:1px solid #dce1d1;border-radius:10px;overflow:hidden}}.leaflet-control-attribution{{font-size:9px}}.map-note{{position:absolute;z-index:500;left:12px;top:12px;background:rgba(255,253,248,.92);border:1px solid #dce1d1;border-radius:6px;padding:5px 8px;color:#36514d;font:600 10px IBM Plex Mono,monospace;pointer-events:none}}</style>
-</head><body><div id="map"><div class="map-note">SATÉLITE · limite SHP + pontos 2026</div></div>
+<style>html,body,#{map_id}{{height:100%;margin:0}}#{map_id}{{min-height:470px;background:#e9eee4;border:1px solid #dce1d1;border-radius:10px;overflow:hidden}}.leaflet-control-attribution{{font-size:9px}}.map-note{{position:absolute;z-index:500;left:12px;top:12px;background:rgba(255,253,248,.92);border:1px solid #dce1d1;border-radius:6px;padding:5px 8px;color:#36514d;font:600 10px IBM Plex Mono,monospace;pointer-events:none}}</style>
+</head><body><div id="{map_id}"><div class="map-note">SATÉLITE · limite SHP + pontos 2026</div></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script>
 (() => {{
@@ -1634,7 +1634,7 @@ def main():
                 element_values = pd.to_numeric(result.loc[result.element == element, "value"], errors="coerce").dropna()
                 y_domain = (float(element_values.min()), float(element_values.max())) if not element_values.empty else None
                 render_scatter(chart, y_domain=y_domain)
-                st.markdown("<div class='section-kicker' style='margin-top:18px'>02 / posição espacial</div><h3 style='margin-top:4px'>Onde estão os pontos selecionados</h3><p class='lead' style='font-size:12px'>Role a roda do mouse sobre o mapa para aproximar ou afastar. A posição relativa é apresentada em metros e o limite do SHP aparece ao fundo.</p>", unsafe_allow_html=True)
+                st.markdown("<div class='section-kicker' style='margin-top:18px'>02 / posição espacial</div><h3 style='margin-top:4px'>Onde estão os pontos selecionados</h3><p class='lead' style='font-size:12px'>Use a roda do mouse para aproximar ou afastar e arraste o mapa para navegar. A imagem de satélite Esri aparece ao fundo, com o limite do SHP e os pontos analíticos sobrepostos.</p>", unsafe_allow_html=True)
                 render_spatial_map(chart, polygons=selected_polygons)
         with c2:
             analysis_radius = float(current.get("radius_m", active_radius))

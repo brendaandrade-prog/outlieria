@@ -135,6 +135,8 @@ class OutlieriaSpatialTests(unittest.TestCase):
         markup = render_html.call_args.args[0]
         self.assertIn("https://unpkg.com/leaflet@1.9.4/dist/leaflet.css", markup)
         self.assertIn("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js", markup)
+        self.assertIn('id="outlieria-satellite-map-', markup)
+        self.assertIn("L.map('outlieria-satellite-map-", markup)
         self.assertIn("ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", markup)
         self.assertIn("scrollWheelZoom:true", markup)
         self.assertIn("dragging:true", markup)
