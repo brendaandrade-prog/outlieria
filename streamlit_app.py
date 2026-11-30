@@ -1334,10 +1334,6 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
         f'<polyline points="{" ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in ring)}" fill="#cbd4c4" fill-opacity="0.12" stroke="#91a18f" stroke-opacity="0.62" stroke-width="1.2" stroke-dasharray="4 3"/>'
         for ring in boundary_rings
     )
-    clip_polygons = "".join(
-        f'<polygon points="{" ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in ring)}"/>'
-        for ring in boundary_rings
-    )
 
     circles, tooltips = [], []
     for point_index, (_, row) in enumerate(points.iterrows()):
@@ -1354,9 +1350,9 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
     spatial_html = f'''<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px;overflow:hidden">
 <svg id="outlieria-spatial-map" class="outlieria-spatial-svg" viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Mapa espacial dos pontos" style="overflow:hidden;cursor:zoom-in;touch-action:none">
 <style>.spatial-tooltip{{opacity:0;pointer-events:none;transition:opacity .12s;isolation:isolate;z-index:100}}{hover_rules}</style>
-<defs><clipPath id="spatial-limit-clip" clipPathUnits="userSpaceOnUse">{clip_polygons or f'<rect x="{offset_x:.1f}" y="{offset_y:.1f}" width="{map_width:.1f}" height="{map_height:.1f}"/>'}</clipPath></defs>
-<g id="spatial-map-fixed">{"".join(grid_parts)}{boundaries}</g>
-<g id="spatial-map-content" clip-path="url(#spatial-limit-clip)">{"".join(circles)}<g>{"".join(tooltips)}</g></g>{legend}
+<defs><clipPath id="spatial-map-clip" clipPathUnits="userSpaceOnUse"><rect x="{offset_x:.1f}" y="{offset_y:.1f}" width="{map_width:.1f}" height="{map_height:.1f}"/></clipPath></defs>
+<g id="spatial-map-fixed">{"".join(grid_parts)}</g>
+<g id="spatial-map-content" clip-path="url(#spatial-map-clip)">{boundaries}{"".join(circles)}<g>{"".join(tooltips)}</g></g>{legend}
 </svg></div>
 <script>
 (() => {{

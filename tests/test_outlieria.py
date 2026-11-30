@@ -134,7 +134,8 @@ class OutlieriaSpatialTests(unittest.TestCase):
             app.render_spatial_map(result, polygons=[polygon])
         markup = render_html.call_args.args[0]
         self.assertIn('id="spatial-map-fixed"', markup)
-        self.assertIn('id="spatial-map-content" clip-path="url(#spatial-limit-clip)"', markup)
+        self.assertIn('id="spatial-map-content" clip-path="url(#spatial-map-clip)"', markup)
+        self.assertLess(markup.index('id="spatial-map-content"'), markup.index('<polyline'))
         self.assertIn("translate(${tx} ${ty}) translate(", markup)
         self.assertIn("pointerdown", markup)
 
