@@ -1302,8 +1302,9 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
     y_raw_min, y_raw_max = min(extent_y), max(extent_y)
     x_span = max(x_raw_max - x_raw_min, 1.0)
     y_span = max(y_raw_max - y_raw_min, 1.0)
-    # Margem em metros para que os marcadores não fiquem colados na borda.
-    margin = max(x_span, y_span) * 0.08
+    # Margem fixa do viewport: a moldura e a área de recorte não recebem a
+    # transformação de zoom; somente o limite e os pontos são ampliados juntos.
+    margin = max(x_span, y_span) * 0.18
     base_x_min, base_x_max = x_raw_min - margin, x_raw_max + margin
     base_y_min, base_y_max = y_raw_min - margin, y_raw_max + margin
     zoom = max(float(zoom), 1.0)
