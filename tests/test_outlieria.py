@@ -124,6 +124,20 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertTrue(hasattr(app, "render_spatial_map"))
         self.assertIn("polygons", app.render_spatial_map.__annotations__)
 
+    def test_spatial_map_keeps_boundary_fixed_and_clips_moving_points(self):
+        result = pd.DataFrame([{
+            "longitude": 0.5, "latitude": 0.5, "value": 6.0,
+            "final_status": "atenção", "point_id": "P1", "graph_crop": "L01",
+        }])
+        polygon = app.PolygonRecord(Polygon([(0, 0), (1, 0), (1, 1), (0, 1)]), 1.0)
+        with patch.object(app.components, "html") as render_html:
+            app.render_spatial_map(result, polygons=[polygon])
+        markup = render_html.call_args.args[0]
+        self.assertIn('id="spatial-map-fixed"', markup)
+        self.assertIn('id="spatial-map-content" clip-path="url(#spatial-limit-clip)"', markup)
+        self.assertIn("translate(${tx} ${ty}) translate(", markup)
+        self.assertIn("pointerdown", markup)
+
     @unittest.skipUnless(app.LOF_AVAILABLE, "scikit-learn não está instalado neste ambiente")
     def test_lof_compares_2026_batch_with_historical_distribution_without_id(self):
         rows = []

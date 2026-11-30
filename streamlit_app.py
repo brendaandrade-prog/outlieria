@@ -1334,6 +1334,10 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
         f'<polyline points="{" ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in ring)}" fill="#cbd4c4" fill-opacity="0.12" stroke="#91a18f" stroke-opacity="0.62" stroke-width="1.2" stroke-dasharray="4 3"/>'
         for ring in boundary_rings
     )
+    clip_polygons = "".join(
+        f'<polygon points="{" ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in ring)}"/>'
+        for ring in boundary_rings
+    )
 
     circles, tooltips = [], []
     for point_index, (_, row) in enumerate(points.iterrows()):
@@ -1350,7 +1354,9 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
     spatial_html = f'''<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px;overflow:hidden">
 <svg id="outlieria-spatial-map" class="outlieria-spatial-svg" viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Mapa espacial dos pontos" style="overflow:hidden;cursor:zoom-in;touch-action:none">
 <style>.spatial-tooltip{{opacity:0;pointer-events:none;transition:opacity .12s;isolation:isolate;z-index:100}}{hover_rules}</style>
-<g id="spatial-map-content">{"".join(grid_parts)}{boundaries}{"".join(circles)}<g>{"".join(tooltips)}</g></g>{legend}
+<defs><clipPath id="spatial-limit-clip" clipPathUnits="userSpaceOnUse">{clip_polygons or f'<rect x="{offset_x:.1f}" y="{offset_y:.1f}" width="{map_width:.1f}" height="{map_height:.1f}"/>'}</clipPath></defs>
+<g id="spatial-map-fixed">{"".join(grid_parts)}{boundaries}</g>
+<g id="spatial-map-content" clip-path="url(#spatial-limit-clip)">{"".join(circles)}<g>{"".join(tooltips)}</g></g>{legend}
 </svg></div>
 <script>
 (() => {{
@@ -1359,15 +1365,16 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
   let zoom = 1, tx = 0, ty = 0, dragging = false, lastX = 0, lastY = 0;
   const viewWidth = {width}, viewHeight = {height};
   const mapLeft = {offset_x:.4f}, mapTop = {offset_y:.4f}, mapWidth = {map_width:.4f}, mapHeight = {map_height:.4f};
+  const mapCenterX = mapLeft + mapWidth / 2, mapCenterY = mapTop + mapHeight / 2;
   const clampPan = () => {{
-    const minX = mapLeft + mapWidth - zoom * (mapLeft + mapWidth);
-    const maxX = mapLeft - zoom * mapLeft;
-    const minY = mapTop + mapHeight - zoom * (mapTop + mapHeight);
-    const maxY = mapTop - zoom * mapTop;
+    const minX = mapLeft + mapWidth - (mapCenterX + zoom * (mapLeft + mapWidth - mapCenterX));
+    const maxX = mapLeft - (mapCenterX + zoom * (mapLeft - mapCenterX));
+    const minY = mapTop + mapHeight - (mapCenterY + zoom * (mapTop + mapHeight - mapCenterY));
+    const maxY = mapTop - (mapCenterY + zoom * (mapTop - mapCenterY));
     tx = zoom <= 1 ? 0 : Math.max(minX, Math.min(maxX, tx));
     ty = zoom <= 1 ? 0 : Math.max(minY, Math.min(maxY, ty));
   }};
-  const updateTransform = () => content.setAttribute('transform', `translate(${{tx}} ${{ty}}) scale(${{zoom}})`);
+  const updateTransform = () => content.setAttribute('transform', `translate(${{tx}} ${{ty}}) translate(${{mapCenterX}} ${{mapCenterY}}) scale(${{zoom}}) translate(${{-mapCenterX}} ${{-mapCenterY}})`);
   svg.addEventListener('wheel', (event) => {{
     event.preventDefault();
     const rect = svg.getBoundingClientRect();
@@ -1375,8 +1382,8 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
     const y = (event.clientY - rect.top) * viewHeight / rect.height;
     const nextZoom = Math.max(1, Math.min(8, zoom * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
     const ratio = nextZoom / zoom;
-    tx = x - (x - tx) * ratio;
-    ty = y - (y - ty) * ratio;
+    tx = x - (x - tx - mapCenterX) * ratio - mapCenterX;
+    ty = y - (y - ty - mapCenterY) * ratio - mapCenterY;
     zoom = nextZoom;
     clampPan();
     updateTransform();
