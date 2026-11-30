@@ -1165,11 +1165,15 @@ def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_
 
 
 def current_year_axis_domain(result: pd.DataFrame, element: str, depth: str) -> tuple[float, float] | None:
-    """Calcula os limites do eixo VALOR somente para o recorte de 2026."""
+    """Calcula os limites do eixo usando atenção e outliers do recorte de 2026."""
     reference = result[(result.element == element) & (result.depth == depth)].copy()
     if "year" not in reference.columns:
         return None
     reference = reference[reference.year.astype(str) == CURRENT_YEAR]
+    if "final_status" not in reference.columns:
+        return None
+    status = reference["final_status"].fillna("").astype(str).str.casefold().str.strip()
+    reference = reference[(status == "atenção") | status.str.contains("outlier", na=False)]
     values = pd.to_numeric(reference["value"], errors="coerce").dropna()
     if values.empty:
         return None

@@ -173,10 +173,12 @@ class OutlieriaSpatialTests(unittest.TestCase):
 
     def test_axis_domain_uses_only_current_year(self):
         result = pd.DataFrame([
-            {"year": "2023", "element": "MN", "depth": "0-10 cm", "value": 150.0},
-            {"year": "2026", "element": "MN", "depth": "0-10 cm", "value": 12.0},
-            {"year": "2026", "element": "MN", "depth": "0-10 cm", "value": 18.0},
-            {"year": "2026", "element": "P", "depth": "0-10 cm", "value": 80.0},
+            {"year": "2023", "element": "MN", "depth": "0-10 cm", "value": 150.0, "final_status": "normal"},
+            {"year": "2026", "element": "MN", "depth": "0-10 cm", "value": 12.0, "final_status": "atenção"},
+            {"year": "2026", "element": "MN", "depth": "0-10 cm", "value": 18.0, "final_status": "outlier estatístico"},
+            {"year": "2026", "element": "MN", "depth": "0-10 cm", "value": 150.0, "final_status": "normal"},
+            {"year": "2026", "element": "MN", "depth": "0-10 cm", "value": 80.0, "final_status": "anomalia temporal"},
+            {"year": "2026", "element": "P", "depth": "0-10 cm", "value": 80.0, "final_status": "outlier"},
         ])
         self.assertEqual(app.current_year_axis_domain(result, "MN", "0-10 cm"), (12.0, 18.0))
 
