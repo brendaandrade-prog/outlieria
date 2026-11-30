@@ -3,9 +3,12 @@ from __future__ import annotations
 import io
 import html
 import gzip
+import hashlib
+import hmac
 import json
 import math
 import os
+import time
 import unicodedata
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -55,6 +58,9 @@ LOF_THRESHOLD_PERCENTILE = 90.0
 ATTENTION_MARGIN = 0.0
 MIN_LOF_NEIGHBORS = 3
 MIN_REGRESSION_CYCLES = 3
+AUTH_USERNAME = "brenda"
+AUTH_PASSWORD_SHA256 = "28f1a40fbf66bd178682110e4842f5d05b83fa0dc6819e7fa3a3246e157cd983"
+AUTH_TTL_SECONDS = 5 * 60 * 60
 PROCESS_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="outlieria-process")
 # Posições físicas do Excel, em índice zero: A, B, G, H e S–W.
 # Isso não significa ignorar um elemento cujo cabeçalho seja "S" (Enxofre).
@@ -1396,8 +1402,42 @@ def html_stat(label, value, note, tone=''):
     return f"<div class='stat {tone}'><div class='stat-label'>{label}</div><div class='stat-value'>{value}</div><div class='stat-note'>{note}</div></div>"
 
 
+def require_login() -> bool:
+    """Exibe o acesso inicial e mantém a autenticação por cinco horas na sessão."""
+    now = time.time()
+    if float(st.session_state.get("auth_expires_at", 0)) > now:
+        return True
+
+    st.markdown(
+        """
+        <style>
+        .login-shell { max-width:430px; margin:12vh auto 0; padding:30px 32px 26px; background:#fffdf8; border:1px solid #dce1d1; border-radius:16px; box-shadow:0 16px 45px rgba(23,54,56,.08); }
+        .login-kicker { color:#849069; font:600 10px 'IBM Plex Mono',monospace; letter-spacing:.12em; text-transform:uppercase; }
+        .login-shell h1 { margin:8px 0 6px; color:#173638; font-size:30px; }
+        .login-shell p { color:#7b817a; font-size:13px; margin-bottom:20px; }
+        </style>
+        <div class="login-shell"><div class="login-kicker">acesso restrito</div><h1>Entrar no Outlieria</h1><p>Informe seu login e sua senha para acessar as análises agrícolas.</p></div>
+        """,
+        unsafe_allow_html=True,
+    )
+    with st.form("outlieria_login_form", clear_on_submit=False):
+        username = st.text_input("Login", autocomplete="username")
+        password = st.text_input("Senha", type="password", autocomplete="current-password")
+        submitted = st.form_submit_button("Entrar", use_container_width=True)
+    if submitted:
+        password_hash = hashlib.sha256(password.encode("utf-8")).hexdigest()
+        valid_login = hmac.compare_digest(username.strip().lower(), AUTH_USERNAME) and hmac.compare_digest(password_hash, AUTH_PASSWORD_SHA256)
+        if valid_login:
+            st.session_state.auth_expires_at = now + AUTH_TTL_SECONDS
+            st.rerun()
+        st.error("Login ou senha inválidos.")
+    return False
+
+
 def main():
     st.set_page_config(page_title="Outlieria", page_icon="◌", layout="wide", initial_sidebar_state="expanded")
+    if not require_login():
+        return
     inject_style()
     if "analyses" not in st.session_state: st.session_state.analyses = []
     if "persisted_analyses_loaded" not in st.session_state:
