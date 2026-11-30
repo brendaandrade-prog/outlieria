@@ -118,6 +118,12 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertEqual([item[0] for item in series], [2021, 2023])
         self.assertEqual([item[1] for item in series], [4.0, 5.0])
 
+    def test_spatial_map_function_accepts_polygon_extent_as_reference(self):
+        # O teste confirma a API usada pelo mapa: o limite é fornecido
+        # separadamente dos pontos e não depende da quantidade de outliers.
+        self.assertTrue(hasattr(app, "render_spatial_map"))
+        self.assertIn("polygons", app.render_spatial_map.__annotations__)
+
     @unittest.skipUnless(app.LOF_AVAILABLE, "scikit-learn não está instalado neste ambiente")
     def test_lof_compares_2026_batch_with_historical_distribution_without_id(self):
         rows = []

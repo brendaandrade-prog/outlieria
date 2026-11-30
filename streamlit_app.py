@@ -1291,10 +1291,15 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
                 ]
                 if ring:
                     boundary_rings.append(ring)
-    x_values = list(points["x_m"]) + [x for ring in boundary_rings for x, _ in ring]
-    y_values = list(points["y_m"]) + [y for ring in boundary_rings for _, y in ring]
-    x_raw_min, x_raw_max = min(x_values), max(x_values)
-    y_raw_min, y_raw_max = min(y_values), max(y_values)
+    boundary_x = [x for ring in boundary_rings for x, _ in ring]
+    boundary_y = [y for ring in boundary_rings for _, y in ring]
+    # O enquadramento inicial é definido pelo limite da fazenda. Os pontos
+    # não podem expandir nem deslocar a janela, pois são apenas uma camada
+    # informativa dentro do mapa do SHP.
+    extent_x = boundary_x or list(points["x_m"])
+    extent_y = boundary_y or list(points["y_m"])
+    x_raw_min, x_raw_max = min(extent_x), max(extent_x)
+    y_raw_min, y_raw_max = min(extent_y), max(extent_y)
     x_span = max(x_raw_max - x_raw_min, 1.0)
     y_span = max(y_raw_max - y_raw_min, 1.0)
     # Margem em metros para que os marcadores não fiquem colados na borda.
@@ -1302,8 +1307,8 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
     base_x_min, base_x_max = x_raw_min - margin, x_raw_max + margin
     base_y_min, base_y_max = y_raw_min - margin, y_raw_max + margin
     zoom = max(float(zoom), 1.0)
-    center_x = float(points["x_m"].mean())
-    center_y = float(points["y_m"].mean())
+    center_x = (x_raw_min + x_raw_max) / 2
+    center_y = (y_raw_min + y_raw_max) / 2
     x_min = center_x - (base_x_max - base_x_min) / (2 * zoom)
     x_max = center_x + (base_x_max - base_x_min) / (2 * zoom)
     y_min = center_y - (base_y_max - base_y_min) / (2 * zoom)
@@ -1353,11 +1358,14 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
   const content = document.getElementById('spatial-map-content');
   let zoom = 1, tx = 0, ty = 0, dragging = false, lastX = 0, lastY = 0;
   const viewWidth = {width}, viewHeight = {height};
+  const mapLeft = {offset_x:.4f}, mapTop = {offset_y:.4f}, mapWidth = {map_width:.4f}, mapHeight = {map_height:.4f};
   const clampPan = () => {{
-    const minX = viewWidth - viewWidth * zoom;
-    const minY = viewHeight - viewHeight * zoom;
-    tx = zoom <= 1 ? 0 : Math.max(minX, Math.min(0, tx));
-    ty = zoom <= 1 ? 0 : Math.max(minY, Math.min(0, ty));
+    const minX = mapLeft + mapWidth - zoom * (mapLeft + mapWidth);
+    const maxX = mapLeft - zoom * mapLeft;
+    const minY = mapTop + mapHeight - zoom * (mapTop + mapHeight);
+    const maxY = mapTop - zoom * mapTop;
+    tx = zoom <= 1 ? 0 : Math.max(minX, Math.min(maxX, tx));
+    ty = zoom <= 1 ? 0 : Math.max(minY, Math.min(maxY, ty));
   }};
   const updateTransform = () => content.setAttribute('transform', `translate(${{tx}} ${{ty}}) scale(${{zoom}})`);
   svg.addEventListener('wheel', (event) => {{
