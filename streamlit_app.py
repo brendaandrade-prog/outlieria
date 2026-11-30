@@ -1664,9 +1664,9 @@ def main():
 
 def render_site_footer() -> None:
     """Exibe a identificação do site no final de cada execução da página."""
-    local_date = datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y")
+    development_year = datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%Y")
     st.markdown(
-        f"<footer style='margin-top:48px;padding:18px 0 8px;border-top:1px solid #dce1d1;text-align:center;color:#7b817a;font:500 10px IBM Plex Mono,monospace;letter-spacing:.04em'>Desenvolvido por <strong style='color:#36514d'>Brenda Andrade</strong><br><span style='font-size:9px'>Data: {local_date}</span></footer>",
+        f"<footer style='margin-top:48px;padding:18px 0 8px;border-top:1px solid #dce1d1;text-align:center;color:#7b817a;font:500 10px IBM Plex Mono,monospace;letter-spacing:.04em'>Desenvolvido por <strong style='color:#36514d'>Brenda Andrade</strong><br><span style='font-size:9px'>Ano de desenvolvimento: {development_year}</span></footer>",
         unsafe_allow_html=True,
     )
 
