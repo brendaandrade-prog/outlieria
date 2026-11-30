@@ -222,6 +222,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
         })
         self.assertEqual(record["analysis_id"], "a1")
         self.assertEqual(record["radius_m"], 450.0)
+        self.assertTrue(record["processed"])
         self.assertEqual(record["result"].iloc[0]["client"], "Cliente")
         self.assertEqual(record["result"].iloc[0]["graph_crop"], "L01")
         self.assertEqual(record["file_urls"]["excel_original"], "https://drive.example/excel")

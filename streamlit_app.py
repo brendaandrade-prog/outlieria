@@ -1060,6 +1060,7 @@ def build_persisted_analysis(payload: dict[str, object]) -> dict[str, object]:
         "file_urls": payload.get("file_urls", {}),
         "updated_at": payload.get("updated_at"),
         "point_count": payload.get("point_count", 0),
+        "processed": True,
         "persisted": True,
     }
 
@@ -1115,7 +1116,7 @@ def rehydrate_persisted_analysis(payload: dict[str, object]) -> dict[str, object
         "result": processed["result"], "evidence": processed["evidence"], "attention": processed["attention"],
         "polygons": processed["polygons"], "area_ha": processed["area_ha"], "elements": processed["elements"],
         "file_urls": metadata.get("file_urls") or payload.get("file_urls", {}),
-        "updated_at": metadata.get("updated_at") or payload.get("updated_at"), "point_count": len(processed["result"]), "persisted": True,
+        "updated_at": metadata.get("updated_at") or payload.get("updated_at"), "point_count": len(processed["result"]), "processed": True, "persisted": True,
     }
 
 
@@ -1151,6 +1152,7 @@ def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_
         "polygons": processed["polygons"], "area_ha": processed["area_ha"], "elements": processed["elements"],
         "file_urls": metadata.get("file_urls", {}),
         "updated_at": metadata.get("updated_at") or datetime.now(ZoneInfo("America/Sao_Paulo")).isoformat(),
+        "processed": True,
         "persisted": bool(metadata.get("analysis_id")),
     }
     return record, message
@@ -1576,7 +1578,8 @@ def main():
                     row_main, row_client, row_farm, row_date, row_area, row_download = st.columns([2.5, 1.2, 1.35, 1.0, 1.0, 1.35])
                     with row_main:
                         storage_note = "arquivos e resultados persistidos" if analysis.get("persisted") else "arquivos armazenados nesta sessão"
-                        st.markdown(f"**▧  {farm_name} · análise 2026**<br><span class='mono' style='font-size:9px;color:#7c8179'>{storage_note}</span>", unsafe_allow_html=True)
+                        processed_badge = "<span style='display:inline-block;margin-top:7px;padding:4px 8px;border:1px solid #9ab65b;border-radius:999px;background:#eff8d9;color:#3d5e2d;font:600 9px/1.1 IBM Plex Mono,monospace;letter-spacing:.06em'>✓ ARQUIVOS PROCESSADOS</span>" if analysis.get("processed", True) else "<span style='display:inline-block;margin-top:7px;padding:4px 8px;border:1px solid #d7c58d;border-radius:999px;background:#fff8df;color:#806b2f;font:600 9px/1.1 IBM Plex Mono,monospace;letter-spacing:.06em'>PROCESSANDO</span>"
+                        st.markdown(f"**▧  {farm_name} · análise 2026**<br><span class='mono' style='font-size:9px;color:#7c8179'>{storage_note}</span><br>{processed_badge}", unsafe_allow_html=True)
                         persisted_links = analysis.get("file_urls", {})
                         if not analysis.get("original") and persisted_links:
                             links = [f"[{label}]({url})" for label, key in (("Excel", "excel_original"), ("SHP", "shp"), ("reanálise", "reanálise_2026")) if (url := persisted_links.get(key))]
