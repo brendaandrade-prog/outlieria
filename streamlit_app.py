@@ -1202,13 +1202,17 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
     y_values = pd.to_numeric(points["value"], errors="coerce").to_numpy(dtype=float)
     raw_x_min, raw_x_max = float(np.nanmin(x_values)), float(np.nanmax(x_values))
     raw_y_min, raw_y_max = y_domain if y_domain else (float(np.nanmin(y_values)), float(np.nanmax(y_values)))
-    # Escalas legíveis e consistentes: 0,5; 1; 2; 5; 10; 20; 50; 100...
-    # A lista inclui intervalos intermediários para não comprimir faixas
-    # pequenas nem deixar poucos rótulos em elementos de grande amplitude.
-    axis_steps = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]
+    # Escalas legíveis e consistentes por elemento: 0,01; 0,05; 0,1; 0,5;
+    # 1; 5; 10; 50; 100... A repetição 1/5 por ordem de grandeza evita
+    # intervalos pouco intuitivos e mantém a leitura comparável entre lavouras.
+    axis_steps = sorted({base * (10 ** exponent) for exponent in range(-4, 7) for base in (1, 5)})
     def rounded_axis(raw_min, raw_max):
-        span = max(raw_max - raw_min, 0.5)
-        step = min(axis_steps, key=lambda candidate: abs(candidate - span / 4))
+        span = raw_max - raw_min
+        if span <= 0:
+            span = max(abs(raw_min) * 0.2, axis_steps[0])
+        # Procura aproximadamente sete marcações, evitando tanto um eixo
+        # vazio quanto uma sequência excessivamente carregada de rótulos.
+        step = min(axis_steps, key=lambda candidate: abs(span / candidate - 7))
         axis_min = math.floor(raw_min / step) * step
         axis_max = math.ceil(raw_max / step) * step
         if axis_min == axis_max: axis_max = axis_min + step
