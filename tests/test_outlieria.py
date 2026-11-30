@@ -171,6 +171,15 @@ class OutlieriaSpatialTests(unittest.TestCase):
         markup = render_markdown.call_args.args[0]
         self.assertIn(">5</text>", markup)
 
+    def test_axis_domain_uses_only_current_year(self):
+        result = pd.DataFrame([
+            {"year": "2023", "element": "MN", "depth": "0-10 cm", "value": 150.0},
+            {"year": "2026", "element": "MN", "depth": "0-10 cm", "value": 12.0},
+            {"year": "2026", "element": "MN", "depth": "0-10 cm", "value": 18.0},
+            {"year": "2026", "element": "P", "depth": "0-10 cm", "value": 80.0},
+        ])
+        self.assertEqual(app.current_year_axis_domain(result, "MN", "0-10 cm"), (12.0, 18.0))
+
     @unittest.skipUnless(app.LOF_AVAILABLE, "scikit-learn não está instalado neste ambiente")
     def test_lof_compares_2026_batch_with_historical_distribution_without_id(self):
         rows = []

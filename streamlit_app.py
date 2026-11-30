@@ -1164,6 +1164,18 @@ def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_
     return record, message
 
 
+def current_year_axis_domain(result: pd.DataFrame, element: str, depth: str) -> tuple[float, float] | None:
+    """Calcula os limites do eixo VALOR somente para o recorte de 2026."""
+    reference = result[(result.element == element) & (result.depth == depth)].copy()
+    if "year" not in reference.columns:
+        return None
+    reference = reference[reference.year.astype(str) == CURRENT_YEAR]
+    values = pd.to_numeric(reference["value"], errors="coerce").dropna()
+    if values.empty:
+        return None
+    return float(values.min()), float(values.max())
+
+
 def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = None, element_name: str | None = None) -> None:
     """Renderiza dispersão em SVG, sem Altair, Plotly ou dependências de gráfico."""
     visible_statuses = {"atenção", "outlier confirmado", "outlier estatístico", "anomalia temporal", "anomalia espacial", "outlier"}
@@ -1684,8 +1696,7 @@ def main():
             if selected_chart_crop != "Todas":
                 chart = chart[chart.graph_crop.astype(str) == str(selected_chart_crop)].copy()
             if not chart.empty:
-                element_values = pd.to_numeric(result.loc[result.element == element, "value"], errors="coerce").dropna()
-                y_domain = (float(element_values.min()), float(element_values.max())) if not element_values.empty else None
+                y_domain = current_year_axis_domain(result, element, depth)
                 render_scatter(chart, y_domain=y_domain, element_name=element)
                 st.markdown("<div class='section-kicker' style='margin-top:18px'>02 / posição espacial</div><h3 style='margin-top:4px'>Onde estão os pontos selecionados</h3><p class='lead' style='font-size:12px'>Use a roda do mouse para aproximar ou afastar e arraste o mapa para navegar. A imagem de satélite Esri aparece ao fundo, com o limite do SHP e os pontos analíticos sobrepostos.</p>", unsafe_allow_html=True)
                 render_spatial_map(chart, polygons=selected_polygons)
