@@ -1418,8 +1418,6 @@ def main():
             except Exception as storage_exc:
                 st.warning(f"Não foi possível carregar as análises persistidas: {storage_exc}")
         st.session_state.persisted_analyses_loaded = True
-    if st.session_state.persisted_rehydration_errors:
-        st.info("Algumas análises antigas permaneceram como resumo porque os arquivos originais não puderam ser recuperados do Google Drive nesta sessão.")
     # O Streamlit reexecuta o script ao trocar a navegação. Mantemos um
     # snapshot explícito da visão para que essa reexecução não apague os dados
     # exibidos; ele só é substituído quando uma nova análise é processada.
