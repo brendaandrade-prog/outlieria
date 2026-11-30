@@ -148,6 +148,19 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertIn("padding:[48,48]", markup)
         self.assertIn("CAMPO:", markup)
 
+    def test_scatter_exposes_axis_labels_and_numeric_ticks(self):
+        result = pd.DataFrame([
+            {"source_row": 2, "value": 5.2, "final_status": "atenção", "graph_crop": "L01", "point_id": "P1"},
+            {"source_row": 3, "value": 15.1, "final_status": "outlier", "graph_crop": "L01", "point_id": "P2"},
+        ])
+        with patch.object(app.st, "markdown") as render_markdown:
+            app.render_scatter(result, y_domain=(5.2, 15.1))
+        markup = render_markdown.call_args.args[0]
+        self.assertIn(">valor</text>", markup)
+        self.assertIn(">pontos por lavoura</text>", markup)
+        self.assertIn(">10</text>", markup)
+        self.assertIn("valores nos eixos", markup)
+
     @unittest.skipUnless(app.LOF_AVAILABLE, "scikit-learn não está instalado neste ambiente")
     def test_lof_compares_2026_batch_with_historical_distribution_without_id(self):
         rows = []

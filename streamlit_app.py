@@ -1194,8 +1194,10 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
     y_values = pd.to_numeric(points["value"], errors="coerce").to_numpy(dtype=float)
     raw_x_min, raw_x_max = float(np.nanmin(x_values)), float(np.nanmax(x_values))
     raw_y_min, raw_y_max = y_domain if y_domain else (float(np.nanmin(y_values)), float(np.nanmax(y_values)))
-    # Escalas legíveis e consistentes: 5, 10, 50, 100, 500...
-    axis_steps = [5 * (10 ** exponent) for exponent in range(-2, 6)]
+    # Escalas legíveis e consistentes: 0,5; 1; 2; 5; 10; 20; 50; 100...
+    # A lista inclui intervalos intermediários para não comprimir faixas
+    # pequenas nem deixar poucos rótulos em elementos de grande amplitude.
+    axis_steps = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]
     def rounded_axis(raw_min, raw_max):
         span = max(raw_max - raw_min, 0.5)
         step = min(axis_steps, key=lambda candidate: abs(candidate - span / 4))
@@ -1209,7 +1211,9 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
     def sx(x): return left + ((x - x_min) / (x_max - x_min)) * (width - left - right)
     def sy(y): return top + ((y_max - y) / (y_max - y_min)) * (height - top - bottom)
     def tick_text(value, step):
-        return f"{value:.1f}" if step == 0.5 else f"{value:.0f}"
+        if step < 1:
+            return f"{value:.2f}".rstrip("0").rstrip(".")
+        return f"{value:.0f}"
     colors = {"outlier confirmado": "#c94b35", "outlier estatístico": "#d8793e", "anomalia temporal": "#bd6b37", "anomalia espacial": "#7656a8", "outlier": "#d8793e", "atenção": "#b79b43", "normal": "#487c80"}
     circles = []
     tooltips = []
@@ -1247,9 +1251,10 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
         else:
             grid_parts.append(f'<text x="{center_x:.1f}" y="{label_y}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="9" font-weight="600" fill="#6f7c76">{label}</text>')
     grid = "".join(region_backgrounds) + "".join(grid_parts)
+    axis_labels = f'<text x="{left - 52}" y="{top + (height - top - bottom) / 2:.1f}" text-anchor="middle" transform="rotate(-90 {left - 52} {top + (height - top - bottom) / 2:.1f})" font-family="IBM Plex Mono, monospace" font-size="9" fill="#6f7c76">valor</text><text x="{left + (width - left - right) / 2:.1f}" y="{height - 7}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="9" fill="#6f7c76">pontos por lavoura</text>'
     legend = '<g font-family="IBM Plex Mono, monospace" font-size="9"><circle cx="13" cy="92" r="4" fill="#b79b43"/><text x="23" y="95" fill="#6f7c76">atenção</text><circle cx="13" cy="112" r="4" fill="#d8793e"/><text x="23" y="115" fill="#6f7c76">outlier 2026</text><circle cx="13" cy="132" r="4" fill="#7656a8"/><text x="23" y="135" fill="#6f7c76">anomalia</text></g>'
     hover_rules = "".join(f".outlieria-svg:has(.point-{index}:hover) .tooltip-{index}{{opacity:1}}" for index in range(len(circles)))
-    st.markdown(f'<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px"><svg class="outlieria-svg" viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Gráfico de dispersão"><style>.point-tooltip{{opacity:0;pointer-events:none;transition:opacity .12s;isolation:isolate;z-index:100}}{hover_rules}</style>{grid}<line x1="{left}" x2="{left}" y1="{top}" y2="{height-bottom}" stroke="#aeb8ad"/><line x1="{left}" x2="{width-right}" y1="{height-bottom}" y2="{height-bottom}" stroke="#aeb8ad"/>{"".join(circles)}<g class="outlieria-tooltips">{"".join(tooltips)}</g>{legend}</svg></div>', unsafe_allow_html=True)
+    st.markdown(f'<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px"><svg class="outlieria-svg" viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Gráfico de dispersão com valores nos eixos"><style>.point-tooltip{{opacity:0;pointer-events:none;transition:opacity .12s;isolation:isolate;z-index:100}}{hover_rules}</style>{grid}<line x1="{left}" x2="{left}" y1="{top}" y2="{height-bottom}" stroke="#aeb8ad"/><line x1="{left}" x2="{width-right}" y1="{height-bottom}" y2="{height-bottom}" stroke="#aeb8ad"/>{axis_labels}{"".join(circles)}<g class="outlieria-tooltips">{"".join(tooltips)}</g>{legend}</svg></div>', unsafe_allow_html=True)
 
 
 def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | None = None, zoom: float = 1.0) -> None:
