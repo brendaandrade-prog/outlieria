@@ -1,4 +1,5 @@
 import io
+import re
 import unittest
 from unittest.mock import patch
 
@@ -170,6 +171,23 @@ class OutlieriaSpatialTests(unittest.TestCase):
             app.render_scatter(result, y_domain=(0.0, 100.0), element_name="MN")
         markup = render_markdown.call_args.args[0]
         self.assertIn(">5</text>", markup)
+
+    def test_scatter_keeps_points_inside_separate_crop_bands(self):
+        result = pd.DataFrame([
+            {"source_row": 2, "value": 5.0, "final_status": "atenção", "graph_crop": "L01", "point_id": "P1"},
+            {"source_row": 3, "value": 6.0, "final_status": "outlier", "graph_crop": "L01", "point_id": "P2"},
+            {"source_row": 4, "value": 7.0, "final_status": "atenção", "graph_crop": "L02", "point_id": "P3"},
+        ])
+        with patch.object(app.st, "markdown") as render_markdown:
+            app.render_scatter(result, y_domain=(5.0, 7.0))
+        markup = render_markdown.call_args.args[0]
+        point_x = [float(value) for value in re.findall(r'<g class="outlieria-point point-\d+"><circle cx="([0-9.]+)"', markup)]
+        separators = [float(value) for value in re.findall(r'<line x1="([0-9.]+)" x2="\1"[^>]*stroke-dasharray="3 3"', markup)]
+        self.assertEqual(len(point_x), 3)
+        self.assertEqual(len(separators), 1)
+        self.assertTrue(all(abs(value - separators[0]) > 1 for value in point_x))
+        self.assertLess(point_x[1], separators[0])
+        self.assertGreater(point_x[2], separators[0])
 
     def test_axis_domain_uses_only_current_year(self):
         result = pd.DataFrame([

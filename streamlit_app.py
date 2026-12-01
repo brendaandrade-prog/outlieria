@@ -1200,21 +1200,27 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
         points["graph_crop"] = "Campo não informado"
     ordered_parts = []
     crop_regions = []
+    crop_x_values = []
     cursor = 0
     for crop_name in crop_order:
         crop_points = points[points["graph_crop"].astype(str) == str(crop_name)].copy()
         if crop_points.empty:
             continue
         crop_points = crop_points.sort_values("source_row", kind="stable")
-        start_x = cursor
-        cursor += len(crop_points)
-        crop_regions.append((str(crop_name), start_x, cursor - 1))
+        # Cada lavoura recebe uma faixa própria. As posições dos pontos são
+        # calculadas entre as bordas da faixa, deixando margem interna para
+        # que nenhuma marcação coincida com a linha divisória.
+        band_width = max(float(len(crop_points) + 1), 2.0)
+        start_x, end_x = cursor, cursor + band_width
+        point_step = band_width / (len(crop_points) + 1)
+        crop_regions.append((str(crop_name), start_x, end_x))
+        crop_x_values.extend(start_x + point_step * (index + 1) for index in range(len(crop_points)))
         ordered_parts.append(crop_points)
-        cursor += 1  # espaço visual entre lavouras
+        cursor = end_x
     points = pd.concat(ordered_parts, ignore_index=True) if ordered_parts else points.reset_index(drop=True)
     many_crops = len(crop_regions) > 6
     height = 360 if many_crops else 280
-    x_values = np.array([index + sum(1 for _, start, end in crop_regions if end < index) for index in range(len(points))], dtype=float)
+    x_values = np.array(crop_x_values, dtype=float)
     y_values = pd.to_numeric(points["value"], errors="coerce").to_numpy(dtype=float)
     raw_x_min, raw_x_max = float(np.nanmin(x_values)), float(np.nanmax(x_values))
     raw_y_min, raw_y_max = y_domain if y_domain else (float(np.nanmin(y_values)), float(np.nanmax(y_values)))
@@ -1237,7 +1243,7 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
         axis_max = math.ceil(raw_max / step) * step
         if axis_min == axis_max: axis_max = axis_min + step
         return axis_min, axis_max, step
-    x_min, x_max = -0.5, max(raw_x_max, 0.5)
+    x_min, x_max = 0.0, max(float(cursor), 1.0)
     x_step = 1.0
     y_min, y_max, y_step = rounded_axis(raw_y_min, raw_y_max)
     def sx(x): return left + ((x - x_min) / (x_max - x_min)) * (width - left - right)
