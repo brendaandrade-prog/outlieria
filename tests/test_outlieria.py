@@ -45,6 +45,31 @@ class OutlieriaSpatialTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Google Drive"):
                 cloud_storage.download_persisted_source("analysis-1")
 
+    def test_rehydrate_persisted_analysis_restores_shp_boundary(self):
+        payload = {
+            "analysis_id": "analysis-1",
+            "client_name": "Cliente",
+            "farm_name": "Fazenda",
+            "name": "dados.xlsx",
+            "shp_name": "limite.zip",
+            "area_ha": 0.0,
+            "result_rows": [{
+                "client": "Cliente", "farm": "Fazenda", "year": "2026",
+                "sample_index": 1, "source_row": 2, "point_id": "P1",
+                "crop": "L01", "depth": "0-10 cm", "element": "MN",
+                "value": 12.0, "polygon_index": 0, "final_status": "atenção",
+            }],
+        }
+        polygon = app.PolygonRecord(Polygon([(0, 0), (1, 0), (1, 1), (0, 1)]), 1.0, field_name="L01")
+        with patch.object(app, "cloud_storage_configured", return_value=True), \
+                patch.object(app, "download_persisted_source", return_value={"excel_original": b"xlsx", "shp": b"zip", "excel_original_name": "dados.xlsx", "shp_name": "limite.zip"}), \
+                patch.object(app, "read_polygons", return_value=[polygon]):
+            record = app.rehydrate_persisted_analysis(payload)
+        self.assertTrue(record["boundary_rehydrated"])
+        self.assertEqual(len(record["polygons"]), 1)
+        self.assertEqual(record["polygons"][0].field_name, "L01")
+        self.assertEqual(record["area_ha"], 1.0)
+
     def test_radius_validation(self):
         self.assertEqual(app.validate_radius(125), 125.0)
         with self.assertRaises(ValueError):

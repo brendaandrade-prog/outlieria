@@ -1089,41 +1089,37 @@ def upsert_session_analysis(record: dict[str, object]) -> bool:
 
 
 def rehydrate_persisted_analysis(payload: dict[str, object]) -> dict[str, object]:
-    """Recupera fontes antigas do Drive e preenche seus pontos/resultados."""
+    """Recupera a fonte persistida e reconstrói o limite SHP do mapa."""
     result_rows = payload.get("result_rows") or []
-    # Resultados gravados antes da coluna graph_crop não carregam o CAMPO do
-    # SHP. Nessa situação, baixa-se a fonte original e reprocessa-se a análise
-    # para reconstruir o nome da lavoura a partir do limite correto.
-    has_graph_crop = any(str(row.get("graph_crop") or "").strip() for row in result_rows if isinstance(row, dict))
-    if result_rows and has_graph_crop:
-        return build_persisted_analysis(payload)
     record = build_persisted_analysis(payload)
     if not cloud_storage_configured() or not payload.get("analysis_id"):
         return record
-    source = download_persisted_source(str(payload["analysis_id"]))
-    processed = process_source_bytes(source["excel_original"], source["shp"], float(payload.get("radius_m") or MAX_DISTANCE_M))
-    reanalysis = export_individual(source["excel_original"], processed["evidence"], processed["radius_m"])
-    metadata = persist_analysis(
-        client_name=processed["client_name"], farm_name=processed["farm_name"], year=int(CURRENT_YEAR),
-        radius_m=processed["radius_m"], original=source["excel_original"], shp_bytes=source["shp"],
-        reanalysis=reanalysis, original_name=source.get("excel_original_name") or payload.get("name") or "analise.xlsx",
-        shp_name=source.get("shp_name") or payload.get("shp_name") or "limite.shp", area_ha=processed["area_ha"],
-        point_count=len(processed["result"]), outlier_count=len(processed["evidence"]),
-        attention_count=len(processed["attention"]), result=processed["result"], lof_min_neighbors=MIN_LOF_NEIGHBORS,
-    ) or {}
-    name = str(source.get("excel_original_name") or payload.get("name") or "analise.xlsx")
-    shp_name = str(source.get("shp_name") or payload.get("shp_name") or "limite.shp")
-    return {
-        "analysis_id": metadata.get("analysis_id") or payload.get("analysis_id"),
-        "source_hash": metadata.get("source_hash") or payload.get("source_hash") or sha256(source["excel_original"] + source["shp"]),
-        "analysis_key": analysis_identity_key(processed["client_name"], processed["farm_name"], name, shp_name),
-        "name": name, "shp_name": shp_name, "client_name": processed["client_name"], "farm_name": processed["farm_name"],
-        "original": source["excel_original"], "shp_bytes": source["shp"], "radius_m": processed["radius_m"],
-        "result": processed["result"], "evidence": processed["evidence"], "attention": processed["attention"],
-        "polygons": processed["polygons"], "area_ha": processed["area_ha"], "elements": processed["elements"],
-        "file_urls": metadata.get("file_urls") or payload.get("file_urls", {}),
-        "updated_at": metadata.get("updated_at") or payload.get("updated_at"), "point_count": len(processed["result"]), "processed": True, "persisted": True,
-    }
+    try:
+        source = download_persisted_source(str(payload["analysis_id"]))
+        polygons = read_polygons(source["shp"])
+        record["polygons"] = polygons
+        record["shp_bytes"] = source["shp"]
+        record["original"] = source.get("excel_original", b"")
+        record["name"] = str(source.get("excel_original_name") or record["name"])
+        record["shp_name"] = str(source.get("shp_name") or record["shp_name"])
+        record["area_ha"] = sum(polygon.area_ha for polygon in polygons)
+        record["boundary_rehydrated"] = True
+        # Resultados antigos podem não trazer o nome CAMPO. O índice do
+        # polígono persistido permite reconstruí-lo sem recalcular a análise.
+        if "polygon_index" in record["result"].columns:
+            shp_fields = {
+                index: polygon.field_name.strip()
+                for index, polygon in enumerate(polygons)
+                if polygon.field_name.strip()
+            }
+            if shp_fields:
+                record["result"]["graph_crop"] = record["result"]["polygon_index"].map(shp_fields).fillna("Campo não informado")
+        return record
+    except Exception as boundary_exc:
+        # Os pontos persistidos continuam disponíveis mesmo quando o Drive
+        # estiver temporariamente indisponível ou o SHP estiver incompleto.
+        record["boundary_rehydration_error"] = str(boundary_exc)
+        return record
 
 
 def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_m: float, excel_name: str, shp_name: str) -> tuple[dict[str, object], str | None]:
