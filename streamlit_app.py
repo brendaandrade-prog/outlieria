@@ -1455,6 +1455,11 @@ def require_login() -> bool:
         valid_login = hmac.compare_digest(username.strip().lower(), AUTH_USERNAME) and hmac.compare_digest(password_hash, AUTH_PASSWORD_SHA256)
         if valid_login:
             st.session_state.auth_expires_at = now + AUTH_TTL_SECONDS
+            # Um novo login deve reidratar novamente as fontes persistidas,
+            # inclusive baixando os SHP para reconstruir os limites do mapa.
+            st.session_state.persisted_analyses_loaded = False
+            st.session_state.pop("vision_2026_result", None)
+            st.session_state.persisted_rehydration_errors = []
             st.rerun()
         st.error("Login ou senha inválidos.")
     return False
