@@ -45,6 +45,10 @@ class OutlieriaSpatialTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Google Drive"):
                 cloud_storage.download_persisted_source("analysis-1")
 
+    def test_download_bytes_accepts_nested_binary_response(self):
+        self.assertEqual(cloud_storage._as_download_bytes({"data": {"content": b"shp"}}), b"shp")
+        self.assertIsNone(cloud_storage._as_download_bytes({"name": "limite.zip", "mimeType": "application/zip"}))
+
     def test_distinct_point_count_does_not_count_elements(self):
         frame = pd.DataFrame([
             {"year": "2026", "source_row": 2, "point_id": "P1", "longitude": -50.0, "latitude": -20.0, "element": "PH"},

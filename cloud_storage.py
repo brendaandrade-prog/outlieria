@@ -138,6 +138,48 @@ def update_bytes(service, file_id: str, data: bytes, mime_type: str) -> tuple[st
     return file["id"], file.get("webViewLink", f"https://drive.google.com/open?id={file['id']}")
 
 
+def _as_download_bytes(value: Any) -> bytes | None:
+    """Extrai bytes de respostas diretas ou envelopes comuns de APIs de arquivo."""
+    if isinstance(value, bytes):
+        return value
+    if isinstance(value, bytearray):
+        return bytes(value)
+    if isinstance(value, memoryview):
+        return value.tobytes()
+    if isinstance(value, dict):
+        for key in ("data", "content", "body", "bytes", "media", "file"):
+            if key in value:
+                result = _as_download_bytes(value[key])
+                if result is not None:
+                    return result
+    return None
+
+
+def _download_drive_bytes(service, file_id: str, file_kind: str) -> bytes:
+    """Baixa conteúdo binário mesmo quando o primeiro endpoint devolve metadados."""
+    response = service.files().get(fileId=file_id, alt="media").execute()
+    content = _as_download_bytes(response)
+    if content is not None:
+        return content
+
+    # Algumas versões/configurações do cliente Discovery ignoram alt=media e
+    # devolvem metadados. O endpoint get_media força a resposta binária.
+    get_media = getattr(service.files(), "get_media", None)
+    if get_media is not None:
+        from googleapiclient.http import MediaIoBaseDownload
+
+        output = io.BytesIO()
+        downloader = MediaIoBaseDownload(output, get_media(fileId=file_id))
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        return output.getvalue()
+
+    raise RuntimeError(
+        f"O Google Drive não retornou bytes para o arquivo {file_kind} ({file_id})."
+    )
+
+
 def download_persisted_source(analysis_id: str) -> dict[str, Any]:
     """Baixa Excel e SHP/ZIP originais vinculados a uma análise persistida."""
     if not configured():
@@ -150,7 +192,7 @@ def download_persisted_source(analysis_id: str) -> dict[str, Any]:
         file_id = row.get("drive_file_id")
         if kind not in {"excel_original", "shp"} or not file_id:
             continue
-        downloaded[kind] = service.files().get(fileId=file_id, alt="media").execute()
+        downloaded[kind] = _download_drive_bytes(service, str(file_id), kind)
         downloaded["file_urls"][kind] = row.get("drive_web_url") or ""
         downloaded[f"{kind}_name"] = row.get("file_name") or ""
     if not downloaded.get("excel_original") or not downloaded.get("shp"):
