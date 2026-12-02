@@ -1484,12 +1484,14 @@ def render_confirmed_outlier_bars(result: pd.DataFrame) -> None:
     frame = frame[frame["final_status"].astype(str) == "outlier confirmado"]
     counts = frame["element"].astype(str).value_counts().sort_values(ascending=False)
     width = 360
-    row_height = 30
-    height = max(150, 76 + row_height * max(len(counts), 1))
+    row_height = 25
+    # Mantém o cartão lateral alinhado ao cartão do scatter mesmo quando há
+    # poucos elementos; com muitos elementos, o SVG cresce sem comprimir os rótulos.
+    height = max(280, 70 + row_height * max(len(counts), 1))
     if counts.empty:
         st.markdown(
-            '<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:16px;height:150px;box-sizing:border-box">'
-            '<div class="section-kicker">03 / ranking</div><h3 style="margin:5px 0 8px">Outliers por elemento</h3>'
+            '<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px;height:280px;box-sizing:border-box">'
+            '<div class="section-kicker" style="padding:4px 4px 0">03 / ranking</div><h3 style="margin:5px 4px 8px;font-size:17px">Outliers por elemento</h3>'
             '<p style="font-size:12px;color:#707b6b;margin:0">Nenhum outlier confirmado no recorte selecionado.</p></div>',
             unsafe_allow_html=True,
         )
@@ -1497,17 +1499,18 @@ def render_confirmed_outlier_bars(result: pd.DataFrame) -> None:
     max_count = int(counts.max())
     rows = []
     for index, (element, count) in enumerate(counts.items()):
-        y = 58 + index * row_height
+        y = 62 + index * row_height
         label = html.escape(element_label(element))
         bar_width = max(8, (int(count) / max_count) * 188)
+        bar_color = "#c94b35" if index == 0 else "#d8793e"
         rows.append(
-            f'<text x="12" y="{y + 4}" font-family="IBM Plex Mono,monospace" font-size="10" fill="#36514d">{label}</text>'
-            f'<rect x="116" y="{y - 7}" width="188" height="13" rx="6" fill="#edf1e5"/>'
-            f'<rect x="116" y="{y - 7}" width="{bar_width:.1f}" height="13" rx="6" fill="#c94b35"/>'
-            f'<text x="316" y="{y + 4}" text-anchor="end" font-family="IBM Plex Mono,monospace" font-size="10" font-weight="700" fill="#7d3428">{int(count)}</text>'
+            f'<text x="12" y="{y + 4}" font-family="IBM Plex Mono, monospace" font-size="9" font-weight="600" fill="#6f7c76">{label}</text>'
+            f'<rect x="116" y="{y - 7}" width="188" height="13" rx="6" fill="#f1f5e8" stroke="#e5e8df"/>'
+            f'<rect x="116" y="{y - 7}" width="{bar_width:.1f}" height="13" rx="6" fill="{bar_color}"/>'
+            f'<text x="316" y="{y + 4}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="9" font-weight="700" fill="#7d3428">{int(count)}</text>'
         )
     st.markdown(
-        f'<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:8px 8px 4px">'
+        f'<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px">'
         f'<div class="section-kicker" style="padding:4px 4px 0">03 / ranking</div>'
         f'<h3 style="margin:5px 4px 2px;font-size:17px">Outliers por elemento</h3>'
         f'<p style="font-size:11px;color:#707b6b;margin:0 4px 6px">Confirmados · maior para menor</p>'
@@ -1968,19 +1971,19 @@ def main():
                 selected_polygons.extend(analysis.get("polygons") or [])
         st.markdown(f"<div class='rule-panel'><div class='rule-title'><span>Outliers confirmados do último ano</span><span class='badge'>● 2026</span></div><div class='rule-grid'><div class='rule-item'><span class='rule-num'>01</span><strong>LOF espacial</strong><p>Compara a densidade local dos vizinhos da mesma lavoura, elemento e profundidade.</p></div><div class='rule-item'><span class='rule-num'>02</span><strong>Regressão espacial</strong><p>Reconstrói a tendência da coordenada com os pontos mais próximos de cada ciclo, sem usar o ID.</p></div><div class='rule-item'><span class='rule-num'>03</span><strong>Vizinhança</strong><p>O raio informado seleciona os vizinhos e o LOF exige pelo menos 3.</p></div><div class='rule-item'><span class='rule-num'>04</span><strong>Exibição</strong><p>Qualquer diferença temporal espacial detectada gera outlier; o LOF também pode gerar o sinal.</p></div></div></div>", unsafe_allow_html=True)
         st.markdown(f"<div class='stats'>{html_stat('pontos 2026', points, 'pontos com coordenadas', 'blue')}{html_stat('lavouras', crops, 'nomes relacionados ao limite', 'lime')}{html_stat('regra', 'LOF + regressão', 'confirmação simultânea', 'sand')}{html_stat('outliers confirmados', outliers, 'únicos exibidos', 'orange')}</div>", unsafe_allow_html=True)
+        st.markdown("<div class='section-head'><div><div class='section-kicker'>01 / distribuição</div><h2>Leitura dos elementos em 2026</h2></div></div>", unsafe_allow_html=True)
+        # Mantém a sequência original da planilha; o catálogo global é apenas fallback.
+        element_options = ordered_unique(result.element) or element_order or ["Sem dados"]
+        depth_options = ordered_unique(result.depth) or ["Sem dados"]
+        element = st.selectbox("Elemento", element_options, format_func=element_label, label_visibility="collapsed")
+        depth = st.selectbox("Profundidade", depth_options, label_visibility="collapsed")
+        chart = result[(result.element == element) & (result.depth == depth)].copy()
+        crop_options = ["Todas"] + ordered_unique(chart.get("graph_crop", pd.Series(dtype=object)))
+        selected_chart_crop = st.selectbox("Lavoura", crop_options, key="vision_chart_crop", label_visibility="collapsed")
+        if selected_chart_crop != "Todas":
+            chart = chart[chart.graph_crop.astype(str) == str(selected_chart_crop)].copy()
         c1, c2 = st.columns([3,1])
         with c1:
-            st.markdown("<div class='section-head'><div><div class='section-kicker'>01 / distribuição</div><h2>Leitura dos elementos em 2026</h2></div></div>", unsafe_allow_html=True)
-            # Mantém a sequência original da planilha; o catálogo global é apenas fallback.
-            element_options = ordered_unique(result.element) or element_order or ["Sem dados"]
-            depth_options = ordered_unique(result.depth) or ["Sem dados"]
-            element = st.selectbox("Elemento", element_options, format_func=element_label, label_visibility="collapsed")
-            depth = st.selectbox("Profundidade", depth_options, label_visibility="collapsed")
-            chart = result[(result.element == element) & (result.depth == depth)].copy()
-            crop_options = ["Todas"] + ordered_unique(chart.get("graph_crop", pd.Series(dtype=object)))
-            selected_chart_crop = st.selectbox("Lavoura", crop_options, key="vision_chart_crop", label_visibility="collapsed")
-            if selected_chart_crop != "Todas":
-                chart = chart[chart.graph_crop.astype(str) == str(selected_chart_crop)].copy()
             if not chart.empty:
                 y_domain = current_year_axis_domain(result, element, depth)
                 render_scatter(chart, y_domain=y_domain, element_name=element)
