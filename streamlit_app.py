@@ -1705,9 +1705,9 @@ def main():
         st.markdown("<style>.st-key-source_workspace,.st-key-source-workspace{display:none !important}</style>", unsafe_allow_html=True)
     with st.container(key="source_workspace"):
         st.markdown("<div class='eyebrow'>— &nbsp; FONTES DE DADOS</div><h1>Cadastre as fontes<br><em>uma única vez.</em></h1><p class='lead'>Envie a planilha agrícola e o limite SHP. O processamento começa somente depois de clicar em <b>Pronto</b>.</p>", unsafe_allow_html=True)
-        c1, c2, c3 = st.columns([1.25, 1.25, 1.25])
-        with c1: excel = st.file_uploader("Planilha Excel", type=["xlsx", "xls"], key="excel")
-        with c2: shp = st.file_uploader("Limite SHP ou ZIP", type=["shp", "zip"], key="shp")
+        c1, c2, c3, c4, c5, c6 = st.columns([1.1, 1.1, 0.85, 0.85, 0.95, 0.8], gap="small")
+        with c1: excel = st.file_uploader("Excel", type=["xlsx", "xls"], key="excel", help="Planilha agrícola")
+        with c2: shp = st.file_uploader("SHP/ZIP", type=["shp", "zip"], key="shp", help="Limite da fazenda")
         if excel:
             st.session_state.uploaded_excel_bytes = excel.getvalue()
             st.session_state.uploaded_excel_name = excel.name
@@ -1719,8 +1719,9 @@ def main():
         excel_name = st.session_state.get("uploaded_excel_name", "analise.xlsx")
         shp_name_cached = st.session_state.get("uploaded_shp_name", "limite.shp")
         with c3:
-            radius_m = st.number_input("Raio regional (m)", min_value=1.0, max_value=100000.0, value=active_radius, step=10.0, format="%.0f", help="Distância usada para selecionar o histórico regional de cada ponto. Utilize sempre o raio do maior grid para a comparação.", key="radius_m")
-            cycle_current = st.number_input("Ciclo atual da fazenda", min_value=1, max_value=100, value=1, step=1, format="%d", help="Informe em qual ciclo a fazenda está no ano atual. Esse valor define a sequência de análises.", key="cycle_current")
+            radius_m = st.number_input("Raio (m)", min_value=1.0, max_value=100000.0, value=active_radius, step=10.0, format="%.0f", help="Raio usado para localizar vizinhos.", key="radius_m")
+        with c4:
+            cycle_current = st.number_input("Ciclo atual", min_value=1, max_value=100, value=1, step=1, format="%d", help="Número do ciclo atual da fazenda.", key="cycle_current")
         if not LOF_AVAILABLE:
             st.caption("LOF indisponível até a instalação do scikit-learn pelo requirements.txt.")
         else:
@@ -1728,13 +1729,12 @@ def main():
         cycle_mode, cycle_sequence = cycle_rule_mode(int(cycle_current))
         st.caption(f"Fluxo selecionado: {cycle_mode} · {' → '.join(cycle_sequence)}")
         st.markdown("<p class='lead' style='font-size:12px'>O raio informado neste campo controla dinamicamente os vizinhos de cada ponto. A partir do 3º ciclo, o valor é aplicado por elemento e profundidade em toda a fazenda, ignorando limites entre lavouras. O ciclo informado define a sequência de análises; a consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
-        action_left, action_right = st.columns([1, 1])
-        with action_left:
-            available = bool(st.session_state.analyses)
-            consolidated_data = export_consolidated([(a["result"], a["polygons"]) for a in st.session_state.analyses]) if available else b""
-            st.download_button("↓  Baixar médias", consolidated_data, "outlieria_analises_consolidadas_2026.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", disabled=not available, use_container_width=False)
-        with action_right:
-            ready = st.button("✓  Pronto", type="primary", use_container_width=False)
+        available = bool(st.session_state.analyses)
+        consolidated_data = export_consolidated([(a["result"], a["polygons"]) for a in st.session_state.analyses]) if available else b""
+        with c5:
+            st.download_button("↓ Médias", consolidated_data, "outlieria_analises_consolidadas_2026.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", disabled=not available, use_container_width=True)
+        with c6:
+            ready = st.button("✓ Pronto", type="primary", use_container_width=True)
         if ready:
             if not excel_bytes or not shp_bytes_cached:
                 st.error("Selecione a planilha Excel e o limite SHP antes de continuar.")
