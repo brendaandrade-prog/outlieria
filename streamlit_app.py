@@ -1723,8 +1723,8 @@ def main():
         </style>
         """, unsafe_allow_html=True)
         c1, c2, c3, c4, c5, c6 = st.columns([1.15, 1.15, 0.82, 0.82, 0.95, 0.82], gap="small")
-        with c1: excel = st.file_uploader("Excel", type=["xlsx", "xls"], key="excel")
-        with c2: shp = st.file_uploader("SHP/ZIP", type=["shp", "zip"], key="shp")
+        with c1: excel = st.file_uploader("Excel", type=["xlsx", "xls"], key="excel", help="Planilha agrícola")
+        with c2: shp = st.file_uploader("SHP/ZIP", type=["shp", "zip"], key="shp", help="Limite da fazenda")
         if excel:
             st.session_state.uploaded_excel_bytes = excel.getvalue()
             st.session_state.uploaded_excel_name = excel.name
@@ -1736,9 +1736,9 @@ def main():
         excel_name = st.session_state.get("uploaded_excel_name", "analise.xlsx")
         shp_name_cached = st.session_state.get("uploaded_shp_name", "limite.shp")
         with c3:
-            radius_m = st.number_input("Raio (m)", min_value=1.0, max_value=100000.0, value=active_radius, step=10.0, format="%.0f", key="radius_m")
+            radius_m = st.number_input("Raio (m)", min_value=1.0, max_value=100000.0, value=active_radius, step=10.0, format="%.0f", help="Raio usado para localizar vizinhos.", key="radius_m")
         with c4:
-            cycle_current = st.number_input("Ciclo atual", min_value=1, max_value=100, value=1, step=1, format="%d", key="cycle_current")
+            cycle_current = st.number_input("Ciclo atual", min_value=1, max_value=100, value=1, step=1, format="%d", help="Número do ciclo atual da fazenda.", key="cycle_current")
         if not LOF_AVAILABLE:
             st.caption("LOF indisponível até a instalação do scikit-learn pelo requirements.txt.")
         else:
