@@ -49,6 +49,22 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertEqual(cloud_storage._as_download_bytes({"data": {"content": b"shp"}}), b"shp")
         self.assertIsNone(cloud_storage._as_download_bytes({"name": "limite.zip", "mimeType": "application/zip"}))
 
+    def test_export_individual_accepts_nan_persisted_metrics(self):
+        workbook = Workbook()
+        workbook.active.title = "2026"
+        workbook["2026"].append(["PH"])
+        workbook["2026"].append([5.5])
+        source = io.BytesIO()
+        workbook.save(source)
+        evidence = pd.DataFrame([{
+            "element": "PH", "source_row": 2, "value": 5.5, "ml_status": "anomalia espacial",
+            "ml_score": np.nan, "ml_neighbor_count": np.nan, "ml_k_effective": np.nan,
+            "ml_radius_m": np.nan, "reg_status": "dados insuficientes",
+            "final_status": "anomalia espacial", "ph_smp_status": "",
+        }])
+        exported = app.export_individual(source.getvalue(), evidence, 300)
+        self.assertGreater(len(exported), 0)
+
     def test_distinct_point_count_does_not_count_elements(self):
         frame = pd.DataFrame([
             {"year": "2026", "source_row": 2, "point_id": "P1", "longitude": -50.0, "latitude": -20.0, "element": "PH"},

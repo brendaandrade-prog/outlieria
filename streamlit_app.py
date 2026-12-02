@@ -782,6 +782,17 @@ def locate_ibge(rows: pd.DataFrame) -> pd.DataFrame:
 
 @st.cache_data(show_spinner=False)
 def export_individual(original: bytes, evidence: pd.DataFrame, radius_m: float = MAX_DISTANCE_M) -> bytes:
+    def safe_float(value, default=0.0):
+        try:
+            if pd.isna(value):
+                return float(default)
+            return float(value)
+        except (TypeError, ValueError):
+            return float(default)
+
+    def safe_int(value, default=0):
+        return int(safe_float(value, default))
+
     workbook = load_workbook(io.BytesIO(original))
     sheet = workbook[CURRENT_YEAR]
     # Snapshot explícito: as colunas excluídas permanecem com os valores
@@ -820,13 +831,13 @@ def export_individual(original: bytes, evidence: pd.DataFrame, radius_m: float =
         final_status = str(item.get("final_status", "outlier estatístico")).upper()
         ml_note = ""
         if str(item.get("ml_status", "")) == "anomalia espacial":
-            ml_note = f" LOF espacial: score {float(item.get('ml_score', 0)):.3f}; {int(item.get('ml_neighbor_count', 0))} vizinhos; k={int(item.get('ml_k_effective', MIN_LOF_NEIGHBORS))}; raio={float(item.get('ml_radius_m', radius_m)):g} m."
+            ml_note = f" LOF espacial: score {safe_float(item.get('ml_score', 0)):.3f}; {safe_int(item.get('ml_neighbor_count', 0))} vizinhos; k={safe_int(item.get('ml_k_effective', MIN_LOF_NEIGHBORS), MIN_LOF_NEIGHBORS)}; raio={safe_float(item.get('ml_radius_m', radius_m), radius_m):g} m."
         validation_note = " Validação pH/SMP: pH acima do SMP; célula destacada em amarelo."
         if not is_ph_smp_anomaly:
             validation_note = ""
         reg_note = ""
         if str(item.get("reg_status", "")) == "anomalia temporal":
-            reg_note = f" Regressão temporal espacial: previsto {float(item.get('reg_prediction', 0)):.3f}; resíduo {float(item.get('reg_residual', 0)):.3f}; score {float(item.get('reg_score', 0)):.3f}."
+            reg_note = f" Regressão temporal espacial: previsto {safe_float(item.get('reg_prediction', 0)):.3f}; resíduo {safe_float(item.get('reg_residual', 0)):.3f}; score {safe_float(item.get('reg_score', 0)):.3f}."
         cell.comment = Comment(f"{final_status} em 2026 comparado pela coordenada ao histórico espacial de {radius_m:g} m. Valor {item.value}.{ml_note}{reg_note}{validation_note}", "Outlieria")
     for (row, column), value in original_values.items():
         sheet.cell(row, column).value = value
