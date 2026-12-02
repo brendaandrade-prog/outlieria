@@ -83,6 +83,21 @@ class OutlieriaSpatialTests(unittest.TestCase):
         ])
         self.assertEqual(app.count_outlier_results(frame), 2)
 
+    def test_persisted_results_resolve_legacy_point_references(self):
+        def fake_request(path, method="GET", payload=None, params=None):
+            if path == "analysis_points":
+                return [{"id": "uuid-1", "point_key": "2|P1|2026|L01|0-10 cm|-50.0|-20.0", "point_id": "P1", "source_row": 2, "year": 2026, "crop": "L01", "depth": "0-10 cm", "longitude": -50.0, "latitude": -20.0}]
+            if path == "analysis_results":
+                return [{"id": "result-1", "point_id_ref": "P1", "element": "PH", "value": 6.2, "final_status": "outlier confirmado"}]
+            return []
+
+        analysis = {"id": "analysis-1", "client_name": "Cliente", "farm_name": "Fazenda", "analysis_year": 2026}
+        with patch.object(cloud_storage, "supabase_request", side_effect=fake_request):
+            rows, _ = cloud_storage._result_rows_for_analysis(analysis)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["source_row"], 2)
+        self.assertEqual(rows[0]["longitude"], -50.0)
+
     def test_rehydrate_without_drive_marks_boundary_error(self):
         payload = {"analysis_id": "analysis-1", "client_name": "Cliente", "farm_name": "Fazenda", "result_rows": []}
         with patch.object(app, "cloud_storage_configured", return_value=False):

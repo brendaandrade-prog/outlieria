@@ -658,9 +658,29 @@ def _result_rows_for_analysis(analysis: dict[str, Any]) -> tuple[list[dict[str, 
         params={"analysis_id": f"eq.{analysis_id}", "select": "*", "order": "id.asc"},
     ) or []
     points_by_id = {str(point.get("id")): point for point in points if point.get("id")}
+    points_by_key = {str(point.get("point_key")): point for point in points if point.get("point_key")}
+    points_by_logical_id: dict[str, dict[str, Any]] = {}
+    duplicate_logical_ids: set[str] = set()
+    for point in points:
+        logical_id = point.get("point_id")
+        if not logical_id:
+            continue
+        key = str(logical_id)
+        if key in points_by_logical_id:
+            duplicate_logical_ids.add(key)
+        else:
+            points_by_logical_id[key] = point
+    for key in duplicate_logical_ids:
+        points_by_logical_id.pop(key, None)
     rows: list[dict[str, Any]] = []
     for result in results:
-        point = points_by_id.get(str(result.get("point_id_ref")), {})
+        point_ref = str(result.get("point_id_ref") or "")
+        point = (
+            points_by_id.get(point_ref)
+            or points_by_key.get(point_ref)
+            or points_by_logical_id.get(point_ref)
+            or {}
+        )
         year = point.get("year") or analysis.get("analysis_year") or 2026
         if str(year) != str(analysis.get("analysis_year") or 2026):
             continue
