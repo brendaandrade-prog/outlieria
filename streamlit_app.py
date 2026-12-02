@@ -847,7 +847,13 @@ def export_individual(original: bytes, evidence: pd.DataFrame, radius_m: float =
         column = headers.get(str(item.element).strip().lower())
         if not column:
             continue
-        cell = sheet.cell(int(item.source_row), column)
+        source_row = safe_int(item.get("source_row"), 0)
+        if source_row < 1:
+            # Resultados persistidos antigos podem conter uma evidência sem
+            # linha de origem. Ela continua visível na interface, mas não há
+            # célula segura para destacar na planilha exportada.
+            continue
+        cell = sheet.cell(source_row, column)
         is_ph_smp_anomaly = str(item.get("ph_smp_status", "")) == "anomalia: pH > SMP"
         cell.fill = ph_smp_fill if is_ph_smp_anomaly else fill
         cell.font = Font(name=cell.font.name, sz=cell.font.sz, bold=True, color="7A2E00")
