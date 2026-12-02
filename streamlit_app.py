@@ -780,7 +780,7 @@ def locate_ibge(rows: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=1)
 def export_individual(original: bytes, evidence: pd.DataFrame, radius_m: float = MAX_DISTANCE_M) -> bytes:
     def safe_float(value, default=0.0):
         try:
@@ -1141,13 +1141,15 @@ def rehydrate_persisted_analysis(payload: dict[str, object]) -> dict[str, object
         )
         return record
     try:
-        source = download_persisted_source(str(payload["analysis_id"]))
+        # O mapa precisa apenas do SHP. O Excel original pode ser grande e já
+        # possui uma reanálise persistida no Drive para download via link.
+        source = download_persisted_source(str(payload["analysis_id"]), include_excel=False)
         polygons = read_polygons(source["shp"])
         if not polygons or not any(getattr(polygon, "geometry", None) is not None for polygon in polygons):
             raise RuntimeError("O arquivo SHP persistido foi recuperado, mas não contém geometrias válidas.")
         record["polygons"] = polygons
-        record["shp_bytes"] = source["shp"]
-        record["original"] = source.get("excel_original", b"")
+        record["shp_bytes"] = b""
+        record["original"] = b""
         record["name"] = str(source.get("excel_original_name") or record["name"])
         record["shp_name"] = str(source.get("shp_name") or record["shp_name"])
         record["area_ha"] = sum(polygon.area_ha for polygon in polygons)

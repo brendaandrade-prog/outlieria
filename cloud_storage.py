@@ -180,8 +180,8 @@ def _download_drive_bytes(service, file_id: str, file_kind: str) -> bytes:
     )
 
 
-def download_persisted_source(analysis_id: str) -> dict[str, Any]:
-    """Baixa Excel e SHP/ZIP originais vinculados a uma análise persistida."""
+def download_persisted_source(analysis_id: str, include_excel: bool = True) -> dict[str, Any]:
+    """Baixa os arquivos persistidos, podendo carregar somente o SHP do mapa."""
     if not configured():
         raise RuntimeError("Google Drive não está configurado para recuperar os arquivos originais.")
     files = _analysis_files(str(analysis_id))
@@ -190,13 +190,18 @@ def download_persisted_source(analysis_id: str) -> dict[str, Any]:
     for row in files:
         kind = str(row.get("file_kind") or "")
         file_id = row.get("drive_file_id")
+        if kind == "excel_original" and not include_excel:
+            downloaded["file_urls"][kind] = row.get("drive_web_url") or ""
+            downloaded[f"{kind}_name"] = row.get("file_name") or ""
+            continue
         if kind not in {"excel_original", "shp"} or not file_id:
             continue
         downloaded[kind] = _download_drive_bytes(service, str(file_id), kind)
         downloaded["file_urls"][kind] = row.get("drive_web_url") or ""
         downloaded[f"{kind}_name"] = row.get("file_name") or ""
-    if not downloaded.get("excel_original") or not downloaded.get("shp"):
-        raise RuntimeError("A análise não possui Excel e SHP/ZIP originais disponíveis no Google Drive.")
+    if not downloaded.get("shp") or (include_excel and not downloaded.get("excel_original")):
+        required = "Excel e SHP/ZIP" if include_excel else "SHP/ZIP"
+        raise RuntimeError(f"A análise não possui {required} original disponível no Google Drive.")
     return downloaded
 
 
