@@ -737,12 +737,16 @@ def apply_ph_smp_validation(result: pd.DataFrame) -> pd.DataFrame:
 
 
 def display_classification(row: pd.Series) -> str:
-    """Reduz os sinais internos a outlier, anomalia ou normal para a tabela."""
+    """Converte o status interno para o rótulo correto da tabela."""
     if row.get("ph_smp_status") == "anomalia: pH > SMP":
         return "anomalia (pH > SMP)"
     if row.get("final_status") == "outlier confirmado":
         return "outlier"
-    if row.get("final_status") in {"atenção", "anomalia temporal", "anomalia espacial"}:
+    if row.get("final_status") == "atenção":
+        return "atenção"
+    if row.get("final_status") in {"outlier estatístico", "outlier"}:
+        return "outlier"
+    if row.get("final_status") in {"anomalia temporal", "anomalia espacial"}:
         return "anomalia"
     return "normal"
 

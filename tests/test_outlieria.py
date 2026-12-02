@@ -92,6 +92,11 @@ class OutlieriaSpatialTests(unittest.TestCase):
         ])
         self.assertEqual(len(app.select_table_alerts(frame)), 3)
 
+    def test_display_classification_does_not_label_attention_as_anomaly(self):
+        self.assertEqual(app.display_classification(pd.Series({"final_status": "atenção"})), "atenção")
+        self.assertEqual(app.display_classification(pd.Series({"final_status": "anomalia espacial"})), "anomalia")
+        self.assertEqual(app.display_classification(pd.Series({"final_status": "outlier estatístico"})), "outlier")
+
     def test_persisted_results_resolve_legacy_point_references(self):
         def fake_request(path, method="GET", payload=None, params=None):
             if path == "analysis_points":
