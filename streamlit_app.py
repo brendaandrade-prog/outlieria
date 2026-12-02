@@ -1705,9 +1705,26 @@ def main():
         st.markdown("<style>.st-key-source_workspace,.st-key-source-workspace{display:none !important}</style>", unsafe_allow_html=True)
     with st.container(key="source_workspace"):
         st.markdown("<div class='eyebrow'>— &nbsp; FONTES DE DADOS</div><h1>Cadastre as fontes<br><em>uma única vez.</em></h1><p class='lead'>Envie a planilha agrícola e o limite SHP. O processamento começa somente depois de clicar em <b>Pronto</b>.</p>", unsafe_allow_html=True)
-        c1, c2, c3, c4, c5, c6 = st.columns([1.1, 1.1, 0.85, 0.85, 0.95, 0.8], gap="small")
-        with c1: excel = st.file_uploader("Excel", type=["xlsx", "xls"], key="excel", help="Planilha agrícola")
-        with c2: shp = st.file_uploader("SHP/ZIP", type=["shp", "zip"], key="shp", help="Limite da fazenda")
+        st.markdown("""
+        <style>
+        .st-key-source_workspace [data-testid="stFileUploaderDropzoneInstructions"] small,
+        .st-key-source_workspace [data-testid="stFileUploaderDropzoneInstructions"] div small {
+            display: none !important;
+        }
+        .st-key-source_workspace [data-testid="stFileUploaderDropzone"] {
+            min-height: 46px !important;
+        }
+        .st-key-source_workspace .stFileUploader {
+            margin-bottom: 0.65rem;
+        }
+        .st-key-source_workspace .stNumberInput {
+            margin-bottom: 0.65rem;
+        }
+        </style>
+        """, unsafe_allow_html=True)
+        c1, c2, c3, c4, c5, c6 = st.columns([1.15, 1.15, 0.82, 0.82, 0.95, 0.82], gap="small")
+        with c1: excel = st.file_uploader("Excel", type=["xlsx", "xls"], key="excel")
+        with c2: shp = st.file_uploader("SHP/ZIP", type=["shp", "zip"], key="shp")
         if excel:
             st.session_state.uploaded_excel_bytes = excel.getvalue()
             st.session_state.uploaded_excel_name = excel.name
@@ -1719,9 +1736,9 @@ def main():
         excel_name = st.session_state.get("uploaded_excel_name", "analise.xlsx")
         shp_name_cached = st.session_state.get("uploaded_shp_name", "limite.shp")
         with c3:
-            radius_m = st.number_input("Raio (m)", min_value=1.0, max_value=100000.0, value=active_radius, step=10.0, format="%.0f", help="Raio usado para localizar vizinhos.", key="radius_m")
+            radius_m = st.number_input("Raio (m)", min_value=1.0, max_value=100000.0, value=active_radius, step=10.0, format="%.0f", key="radius_m")
         with c4:
-            cycle_current = st.number_input("Ciclo atual", min_value=1, max_value=100, value=1, step=1, format="%d", help="Número do ciclo atual da fazenda.", key="cycle_current")
+            cycle_current = st.number_input("Ciclo atual", min_value=1, max_value=100, value=1, step=1, format="%d", key="cycle_current")
         if not LOF_AVAILABLE:
             st.caption("LOF indisponível até a instalação do scikit-learn pelo requirements.txt.")
         else:
