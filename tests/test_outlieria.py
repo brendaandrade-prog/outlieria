@@ -75,6 +75,14 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertEqual(app.count_distinct_points(frame), 2)
         self.assertEqual(cloud_storage._distinct_point_count(frame.to_dict("records")), 2)
 
+    def test_distinct_outlier_count_does_not_count_elements(self):
+        frame = pd.DataFrame([
+            {"year": "2026", "source_row": 2, "point_id": "P1", "longitude": -50.0, "latitude": -20.0, "final_status": "outlier confirmado"},
+            {"year": "2026", "source_row": 2, "point_id": "P1", "longitude": -50.0, "latitude": -20.0, "final_status": "outlier confirmado"},
+            {"year": "2026", "source_row": 3, "point_id": "P2", "longitude": -50.1, "latitude": -20.1, "final_status": "normal"},
+        ])
+        self.assertEqual(app.count_distinct_outliers(frame), 1)
+
     def test_rehydrate_without_drive_marks_boundary_error(self):
         payload = {"analysis_id": "analysis-1", "client_name": "Cliente", "farm_name": "Fazenda", "result_rows": []}
         with patch.object(app, "cloud_storage_configured", return_value=False):
