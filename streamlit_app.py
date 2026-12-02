@@ -1497,6 +1497,10 @@ def require_login() -> bool:
             # inclusive baixando os SHP para reconstruir os limites do mapa.
             st.session_state.persisted_analyses_loaded = False
             st.session_state.pop("vision_2026_result", None)
+            st.session_state.pop("vision_client_filter", None)
+            st.session_state.pop("vision_farm_filter", None)
+            st.session_state.pop("vision_client_widget", None)
+            st.session_state.pop("vision_farm_widget", None)
             st.session_state.persisted_rehydration_errors = []
             st.rerun()
         st.error("Login ou senha inválidos.")
@@ -1701,7 +1705,8 @@ def main():
         st.markdown("<div class='eyebrow'>— &nbsp; RADAR DE LAVOURAS / RECORTE 2026</div><h1>O que saiu do padrão<br><em>no último ano?</em></h1><p class='lead'>O histórico define a referência. Os sinais exibidos aqui pertencem somente à aba 2026.</p>", unsafe_allow_html=True)
         filter_col1, filter_col2 = st.columns(2)
         client_options = ["Todos"] + sorted(result.client.dropna().astype(str).unique().tolist())
-        saved_client = str(st.session_state.get("vision_client_filter", "Todos"))
+        default_client = client_options[1] if len(client_options) > 1 else "Todos"
+        saved_client = str(st.session_state.get("vision_client_filter", default_client))
         if saved_client not in client_options:
             saved_client = "Todos"
             st.session_state.vision_client_filter = saved_client
@@ -1716,7 +1721,8 @@ def main():
             st.session_state.pop("vision_farm_widget", None)
         farm_source = result[result.client.astype(str) == selected_client] if selected_client != "Todos" else result.iloc[0:0]
         farm_options = ["Selecione um cliente"] if selected_client == "Todos" else ["Selecione uma fazenda"] + ordered_unique(farm_source.farm)
-        saved_farm = str(st.session_state.get("vision_farm_filter", ""))
+        default_farm = farm_options[1] if len(farm_options) > 1 else farm_options[0]
+        saved_farm = str(st.session_state.get("vision_farm_filter", default_farm))
         if saved_farm not in farm_options:
             saved_farm = farm_options[0]
             st.session_state.vision_farm_filter = saved_farm
