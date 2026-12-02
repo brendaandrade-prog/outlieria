@@ -226,7 +226,10 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertEqual(app.cycle_rule_mode(1)[0], "1 ciclo")
         self.assertEqual(app.cycle_rule_mode(2)[0], "até 2 ciclos")
         self.assertEqual(app.cycle_rule_mode(3)[0], "a partir de 3 ciclos")
+        self.assertNotIn("regressão", app.cycle_rule_mode(2)[1])
+        self.assertNotIn("LOF", app.cycle_rule_mode(2)[1])
         self.assertIn("LOF", app.cycle_rule_mode(3)[1])
+        self.assertIn("regressão", app.cycle_rule_mode(3)[1])
 
     def test_cycle_one_applies_ca_mg_and_extreme_rules(self):
         result = pd.DataFrame([

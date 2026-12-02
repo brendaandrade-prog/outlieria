@@ -424,7 +424,7 @@ def cycle_rule_mode(cycle_current: int) -> tuple[str, list[str]]:
     if cycle_current <= 1:
         return "1 ciclo", ["pH/SMP", "Ca/Mg", "extremos"]
     if cycle_current == 2:
-        return "até 2 ciclos", ["pH/SMP", "Ca/Mg", "extremos", "regressão", "região natural"]
+        return "até 2 ciclos", ["pH/SMP", "Ca/Mg", "extremos"]
     return "a partir de 3 ciclos", ["pH/SMP", "LOF", "regressão"]
 
 
@@ -1113,17 +1113,17 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
     try:
         regression_result = run_spatial_regression(
             sample, elements, radius_m, farm_wide=farm_wide,
-            minimum_cycles=1 if cycle_current == 2 else MIN_REGRESSION_CYCLES,
-        ) if cycle_current >= 2 else pd.DataFrame()
+            minimum_cycles=MIN_REGRESSION_CYCLES,
+        ) if cycle_current >= 3 else pd.DataFrame()
     except Exception:
         regression_result = pd.DataFrame()
     if regression_result.empty:
-        result["reg_status"] = "não aplicado" if cycle_current < 2 else "dados insuficientes"
+        result["reg_status"] = "não aplicado" if cycle_current < 3 else "dados insuficientes"
         result["reg_prediction"] = np.nan
         result["reg_residual"] = np.nan
         result["reg_score"] = np.nan
         result["reg_cycles"] = 0
-        result["reg_rule"] = f"Regressão não aplicada antes do 2º ciclo; raio={radius_m:g} m"
+        result["reg_rule"] = f"Regressão não aplicada antes do 3º ciclo; raio={radius_m:g} m"
     else:
         result = result.merge(regression_result, on=["sample_index", "element"], how="left")
         result["reg_status"] = result["reg_status"].fillna("dados insuficientes")
