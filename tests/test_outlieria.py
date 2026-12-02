@@ -222,6 +222,38 @@ class OutlieriaSpatialTests(unittest.TestCase):
         base["ml_status"] = "normal"
         self.assertEqual(app.combine_detection(base), "normal")
 
+    def test_cycle_rule_mode_follows_user_cycle_number(self):
+        self.assertEqual(app.cycle_rule_mode(1)[0], "1 ciclo")
+        self.assertEqual(app.cycle_rule_mode(2)[0], "até 2 ciclos")
+        self.assertEqual(app.cycle_rule_mode(3)[0], "a partir de 3 ciclos")
+        self.assertIn("LOF", app.cycle_rule_mode(3)[1])
+
+    def test_cycle_one_applies_ca_mg_and_extreme_rules(self):
+        result = pd.DataFrame([
+            {"sample_index": 1, "element": "CA", "value": 4.0},
+            {"sample_index": 1, "element": "MG", "value": 5.0},
+            {"sample_index": 1, "element": "PH", "value": 5.0},
+            {"sample_index": 2, "element": "CA", "value": 10.0},
+            {"sample_index": 2, "element": "MG", "value": 2.0},
+            {"sample_index": 2, "element": "PH", "value": 30.0},
+        ])
+        checked = app.apply_cycle_rules(result, 1)
+        ca_row = checked[(checked.sample_index == 1) & (checked.element == "CA")].iloc[0]
+        ph_row = checked[(checked.sample_index == 2) & (checked.element == "PH")].iloc[0]
+        self.assertEqual(ca_row["rule_status"], "outlier")
+        self.assertEqual(ca_row["ca_mg_status"], "outlier: Ca <= Mg")
+        self.assertEqual(ph_row["rule_status"], "atenção")
+        self.assertIn("extremo", ph_row["extreme_status"])
+
+    def test_cycle_three_does_not_apply_ca_mg_or_extremes(self):
+        result = pd.DataFrame([
+            {"sample_index": 1, "element": "CA", "value": 4.0},
+            {"sample_index": 1, "element": "MG", "value": 5.0},
+        ])
+        checked = app.apply_cycle_rules(result, 3)
+        self.assertTrue((checked["rule_status"] == "").all())
+        self.assertTrue(checked["ca_mg_status"].str.contains("não aplicado").all())
+
     def test_spatial_regression_does_not_pair_by_point_id(self):
         rows = []
         # Os IDs mudam em cada ciclo; a coordenada permanece próxima do alvo.

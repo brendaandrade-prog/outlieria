@@ -419,6 +419,69 @@ def classify(sample: pd.DataFrame, elements: list[str], radius_m: float = MAX_DI
     return pd.DataFrame(results), pd.DataFrame(evidence), pd.DataFrame(attention)
 
 
+def cycle_rule_mode(cycle_current: int) -> tuple[str, list[str]]:
+    """Define a faixa e a sequência de regras a partir do ciclo informado."""
+    if cycle_current <= 1:
+        return "1 ciclo", ["pH/SMP", "Ca/Mg", "extremos"]
+    if cycle_current == 2:
+        return "até 2 ciclos", ["pH/SMP", "Ca/Mg", "extremos", "regressão", "região natural"]
+    return "a partir de 3 ciclos", ["pH/SMP", "LOF", "regressão"]
+
+
+def apply_ca_mg_rule(result: pd.DataFrame) -> pd.DataFrame:
+    """Sinaliza o resultado de Ca quando Ca não é maior que Mg no mesmo ponto."""
+    frame = result.copy()
+    frame["ca_mg_status"] = ""
+    if frame.empty or "element" not in frame.columns or "sample_index" not in frame.columns:
+        return frame
+    keys = frame["element"].astype(str).str.strip().str.upper()
+    calcium = pd.to_numeric(frame.loc[keys == "CA"].set_index("sample_index")["value"], errors="coerce")
+    magnesium = pd.to_numeric(frame.loc[keys == "MG"].set_index("sample_index")["value"], errors="coerce")
+    for point_index in sorted(set(calcium.index) & set(magnesium.index)):
+        ca_value = calcium.loc[point_index]
+        mg_value = magnesium.loc[point_index]
+        if pd.notna(ca_value) and pd.notna(mg_value) and ca_value <= mg_value:
+            frame.loc[(frame["sample_index"] == point_index) & (keys == "CA"), "ca_mg_status"] = "outlier: Ca <= Mg"
+    return frame
+
+
+def apply_extreme_values_rule(result: pd.DataFrame, threshold: float = 0.60) -> pd.DataFrame:
+    """Aponta valores 60% acima ou abaixo da média do elemento no ciclo atual."""
+    frame = result.copy()
+    frame["extreme_status"] = ""
+    if frame.empty or "element" not in frame.columns:
+        return frame
+    for element, indexes in frame.groupby("element").groups.items():
+        values = pd.to_numeric(frame.loc[indexes, "value"], errors="coerce")
+        mean = values.mean()
+        if pd.isna(mean) or mean == 0:
+            continue
+        low, high = mean * (1 - threshold), mean * (1 + threshold)
+        mask = values.notna() & ((values < low) | (values > high))
+        frame.loc[values.index[mask], "extreme_status"] = f"extremo: fora de ±{threshold:.0%} da média ({mean:g})"
+    return frame
+
+
+def apply_cycle_rules(result: pd.DataFrame, cycle_current: int) -> pd.DataFrame:
+    """Aplica as regras Ca/Mg e extremos apenas nos ciclos 1 e 2."""
+    frame = result.copy()
+    mode, _ = cycle_rule_mode(cycle_current)
+    frame["cycle_current"] = int(cycle_current)
+    frame["cycle_rule_mode"] = mode
+    frame["rule_status"] = ""
+    if cycle_current <= 2:
+        frame = apply_ca_mg_rule(frame)
+        frame = apply_extreme_values_rule(frame)
+        ca_alert = frame["ca_mg_status"].astype(str).ne("")
+        extreme_alert = frame["extreme_status"].astype(str).ne("")
+        frame.loc[ca_alert, "rule_status"] = "outlier"
+        frame.loc[~ca_alert & extreme_alert, "rule_status"] = "atenção"
+    else:
+        frame["ca_mg_status"] = "não aplicado: ciclo atual a partir do 3º"
+        frame["extreme_status"] = "não aplicado: ciclo atual a partir do 3º"
+    return frame
+
+
 def eligible_lof_neighbors(target: pd.Series, reference: pd.DataFrame, element: str, radius_m: float, exclude_index=None, farm_wide: bool = False) -> pd.DataFrame:
     candidates = reference[reference["depth"].astype(str) == str(target["depth"])].copy()
     if not farm_wide:
@@ -623,9 +686,13 @@ def combine_detection(row):
     ml_outlier = row.get("ml_status") == "anomalia espacial"
     regression_outlier = row.get("reg_status") == "anomalia temporal"
     criteria_count = sum((ml_outlier, regression_outlier))
+    if row.get("rule_status") == "outlier":
+        return "outlier confirmado"
     if criteria_count == 2:
         return "outlier confirmado"
     if criteria_count == 1 or row.get("status") == "atenção":
+        return "atenção"
+    if row.get("rule_status") == "atenção":
         return "atenção"
     return "normal"
 
@@ -665,7 +732,7 @@ def spatial_temporal_reference(target: pd.Series, historical: pd.DataFrame, elem
     return sorted(series)
 
 
-def run_spatial_regression(sample: pd.DataFrame, elements: list[str], radius_m: float, farm_wide: bool = True) -> pd.DataFrame:
+def run_spatial_regression(sample: pd.DataFrame, elements: list[str], radius_m: float, farm_wide: bool = True, minimum_cycles: int = MIN_REGRESSION_CYCLES) -> pd.DataFrame:
     """Avalia a tendência temporal da localização, sem parear IDs entre ciclos."""
     historical = sample[sample["year"].astype(str) != CURRENT_YEAR].copy()
     current = sample[sample["year"].astype(str) == CURRENT_YEAR].copy()
@@ -678,11 +745,11 @@ def run_spatial_regression(sample: pd.DataFrame, elements: list[str], radius_m: 
             if pd.isna(value):
                 continue
             series = spatial_temporal_reference(target, historical, element, radius_m, farm_wide=farm_wide)
-            if len(series) < MIN_REGRESSION_CYCLES:
+            if len(series) < minimum_cycles:
                 predictions.append({
                     "sample_index": index, "element": element, "reg_status": "dados insuficientes",
                     "reg_prediction": np.nan, "reg_residual": np.nan, "reg_score": np.nan,
-                    "reg_cycles": len(series), "reg_rule": f"Regressão não calculada: {len(series)} ciclos espaciais; mínimo={MIN_REGRESSION_CYCLES}; raio={radius_m:g} m",
+                    "reg_cycles": len(series), "reg_rule": f"Regressão não calculada: {len(series)} ciclos espaciais; mínimo={minimum_cycles}; raio={radius_m:g} m",
                 })
                 continue
             years = np.array([item[0] for item in series], dtype=float)
@@ -769,7 +836,8 @@ def select_evidence(result: pd.DataFrame) -> pd.DataFrame:
         return result.copy()
     confirmed = result.get("final_status", pd.Series(index=result.index, dtype=object)).eq("outlier confirmado")
     ph_smp = result.get("ph_smp_status", pd.Series(index=result.index, dtype=object)).eq("anomalia: pH > SMP")
-    return result[confirmed | ph_smp].copy()
+    rule_alert = result.get("rule_status", pd.Series(index=result.index, dtype=object)).isin({"outlier", "atenção"})
+    return result[confirmed | ph_smp | rule_alert].copy()
 
 
 def select_table_alerts(result: pd.DataFrame) -> pd.DataFrame:
@@ -1004,29 +1072,32 @@ def normalise_result_frame(result: pd.DataFrame, radius_m: float = MAX_DISTANCE_
     return frame
 
 
-def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: float, farm_wide: bool = True) -> dict[str, object]:
+def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: float, farm_wide: bool = True, cycle_current: int = 1) -> dict[str, object]:
     """Processa uma fonte completa sem depender de widgets Streamlit."""
     polygons = read_polygons(shp_bytes)
     shp_producer, shp_farm = shp_source_names(polygons)
     sample, elements, _ = parse_workbook(original_bytes, polygons, shp_producer, shp_farm)
     radius_m = validate_radius(radius_m)
+    cycle_current = max(1, int(cycle_current))
+    cycle_mode, cycle_sequence = cycle_rule_mode(cycle_current)
     if not (sample["year"].astype(str) == CURRENT_YEAR).any():
         raise ValueError("A planilha não contém registros do ciclo 2026.")
     if not elements:
         raise ValueError("Nenhum elemento numérico elegível foi encontrado para a análise.")
     result, _, _ = classify(sample, elements, radius_m)
     result = locate_ibge(result)
-    lof_result = run_spatial_lof(sample, elements, radius_m, farm_wide=farm_wide)
+    lof_result = run_spatial_lof(sample, elements, radius_m, farm_wide=farm_wide) if cycle_current >= 3 else pd.DataFrame()
     if lof_result.empty:
-        result["ml_status"] = "dados insuficientes"
+        result["ml_status"] = "não aplicado" if cycle_current < 3 else "dados insuficientes"
         result["ml_score"] = np.nan
         result["ml_neighbor_count"] = np.nan
         result["ml_k_effective"] = np.nan
         result["ml_radius_m"] = radius_m
-        result["ml_rule"] = f"LOF não calculado; mínimo={MIN_LOF_NEIGHBORS}; raio={radius_m:g} m"
+        result["ml_rule"] = (f"LOF não aplicado: reservado para a partir do 3º ciclo; raio={radius_m:g} m"
+                              if cycle_current < 3 else f"LOF não calculado; mínimo={MIN_LOF_NEIGHBORS}; raio={radius_m:g} m")
         result["ml_mean_distance_m"] = np.nan
         result["ml_regional_median"] = np.nan
-        result["ml_reference_scope"] = "distribuição histórica espacial da mesma região; sem pareamento por ID"
+        result["ml_reference_scope"] = "não aplicado antes do 3º ciclo; sem pareamento por ID"
         result["ml_historical_percentile"] = np.nan
         result["ml_historical_distribution_shift"] = np.nan
         result["ml_current_cohort_shift"] = np.nan
@@ -1035,24 +1106,32 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
         result = result.merge(lof_result[lof_columns], on=["sample_index", "element"], how="left")
         result["ml_status"] = result["ml_status"].fillna("dados insuficientes")
     result["ml_radius_m"] = result["ml_radius_m"].fillna(radius_m)
-    result["ml_rule"] = result["ml_rule"].fillna(f"LOF não calculado; mínimo={MIN_LOF_NEIGHBORS}; raio={radius_m:g} m")
+    result["ml_rule"] = result["ml_rule"].fillna(
+        f"LOF não aplicado: reservado para a partir do 3º ciclo; raio={radius_m:g} m"
+        if cycle_current < 3 else f"LOF não calculado; mínimo={MIN_LOF_NEIGHBORS}; raio={radius_m:g} m"
+    )
     try:
-        regression_result = run_spatial_regression(sample, elements, radius_m, farm_wide=farm_wide)
+        regression_result = run_spatial_regression(
+            sample, elements, radius_m, farm_wide=farm_wide,
+            minimum_cycles=1 if cycle_current == 2 else MIN_REGRESSION_CYCLES,
+        ) if cycle_current >= 2 else pd.DataFrame()
     except Exception:
         regression_result = pd.DataFrame()
     if regression_result.empty:
-        result["reg_status"] = "dados insuficientes"
+        result["reg_status"] = "não aplicado" if cycle_current < 2 else "dados insuficientes"
         result["reg_prediction"] = np.nan
         result["reg_residual"] = np.nan
         result["reg_score"] = np.nan
         result["reg_cycles"] = 0
-        result["reg_rule"] = f"Regressão não calculada; mínimo={MIN_REGRESSION_CYCLES} ciclos; raio={radius_m:g} m"
+        result["reg_rule"] = f"Regressão não aplicada antes do 2º ciclo; raio={radius_m:g} m"
     else:
         result = result.merge(regression_result, on=["sample_index", "element"], how="left")
         result["reg_status"] = result["reg_status"].fillna("dados insuficientes")
     result["reg_rule"] = result["reg_rule"].fillna(f"Regressão não calculada; mínimo={MIN_REGRESSION_CYCLES} ciclos; raio={radius_m:g} m")
     result["final_status"] = result.apply(combine_detection, axis=1)
     result = apply_ph_smp_validation(result)
+    result = apply_cycle_rules(result, cycle_current)
+    result["final_status"] = result.apply(combine_detection, axis=1)
     result["display_status"] = result.apply(display_classification, axis=1)
     client_name = shp_producer or (str(result.client.dropna().iloc[0]) if not result.empty and result.client.notna().any() else "Sem cliente")
     farm_name = shp_farm or (str(result.farm.dropna().iloc[0]) if not result.empty and result.farm.notna().any() else "Sem fazenda")
@@ -1075,6 +1154,9 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
         "radius_m": radius_m,
         "farm_wide_neighbors": bool(farm_wide),
         "neighbor_scope": "fazenda inteira (teste)" if farm_wide else "lavoura",
+        "cycle_current": cycle_current,
+        "cycle_rule_mode": cycle_mode,
+        "cycle_rule_sequence": cycle_sequence,
         "point_count": count_distinct_points(sample),
     }
 
@@ -1221,9 +1303,9 @@ def rehydrate_persisted_analysis(payload: dict[str, object]) -> dict[str, object
         return record
 
 
-def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_m: float, excel_name: str, shp_name: str, farm_wide: bool = True) -> tuple[dict[str, object], str | None]:
+def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_m: float, excel_name: str, shp_name: str, farm_wide: bool = True, cycle_current: int = 1) -> tuple[dict[str, object], str | None]:
     """Processa e persiste uma fonte em uma tarefa independente da navegação."""
-    processed = process_source_bytes(original_bytes, shp_bytes, radius_m, farm_wide=farm_wide)
+    processed = process_source_bytes(original_bytes, shp_bytes, radius_m, farm_wide=farm_wide, cycle_current=cycle_current)
     reanalysis_bytes = export_individual(original_bytes, processed["evidence"], processed["radius_m"])
     metadata: dict[str, object] = {}
     message = None
@@ -1638,11 +1720,14 @@ def main():
         shp_name_cached = st.session_state.get("uploaded_shp_name", "limite.shp")
         with c3:
             radius_m = st.number_input("Raio regional (m)", min_value=1.0, max_value=100000.0, value=active_radius, step=10.0, format="%.0f", help="Distância usada para selecionar o histórico regional de cada ponto. Utilize sempre o raio do maior grid para a comparação.", key="radius_m")
+            cycle_current = st.number_input("Ciclo atual da fazenda", min_value=1, max_value=100, value=1, step=1, format="%d", help="Informe em qual ciclo a fazenda está no ano atual. Esse valor define a sequência de análises.", key="cycle_current")
         if not LOF_AVAILABLE:
             st.caption("LOF indisponível até a instalação do scikit-learn pelo requirements.txt.")
         else:
             st.caption(f"LOF espacial ativo automaticamente: mínimo de {MIN_LOF_NEIGHBORS} vizinhos em toda a fazenda, sem misturar profundidade.")
-        st.markdown("<p class='lead' style='font-size:12px'>O raio informado neste campo controla dinamicamente os vizinhos de cada ponto. O valor é aplicado por elemento e profundidade, considerando toda a fazenda e ignorando limites entre lavouras. Essa regra fica registrada na análise. A consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
+        cycle_mode, cycle_sequence = cycle_rule_mode(int(cycle_current))
+        st.caption(f"Fluxo selecionado: {cycle_mode} · {' → '.join(cycle_sequence)}")
+        st.markdown("<p class='lead' style='font-size:12px'>O raio informado neste campo controla dinamicamente os vizinhos de cada ponto. A partir do 3º ciclo, o valor é aplicado por elemento e profundidade em toda a fazenda, ignorando limites entre lavouras. O ciclo informado define a sequência de análises; a consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
         action_left, action_right = st.columns([1, 1])
         with action_left:
             available = bool(st.session_state.analyses)
@@ -1657,7 +1742,7 @@ def main():
                 st.info("Processamento em andamento; você pode trocar de navegação sem interrompê-lo.")
             else:
                 st.session_state.processing_future = PROCESS_EXECUTOR.submit(
-                    process_uploaded_source_job, excel_bytes, shp_bytes_cached, radius_m, excel_name, shp_name_cached, True
+                    process_uploaded_source_job, excel_bytes, shp_bytes_cached, radius_m, excel_name, shp_name_cached, True, int(cycle_current)
                 )
                 st.info("Processamento iniciado. A troca de navegação não interromperá esta análise.")
         processing_future = st.session_state.get("processing_future")
