@@ -319,6 +319,16 @@ def _point_key(row: dict[str, Any]) -> str:
     return "|".join("" if value is None else str(value) for value in identity)
 
 
+def _distinct_point_count(points: list[dict[str, Any]], year: int = 2026) -> int:
+    """Conta pontos distintos pela identidade persistida, sem contar elementos."""
+    identities = {
+        _point_identity(point)
+        for point in points
+        if str(point.get("year") or year) == str(year)
+    }
+    return len(identities)
+
+
 def _insert_points(analysis_id: str, result_rows: list[dict[str, Any]]) -> dict[tuple[Any, ...], str]:
     points: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
@@ -645,7 +655,7 @@ def load_persisted_analyses(year: int = 2026) -> list[dict[str, Any]]:
     ) or []
     loaded: list[dict[str, Any]] = []
     for analysis in analyses:
-        result_rows, _ = _result_rows_for_analysis(analysis)
+        result_rows, points = _result_rows_for_analysis(analysis)
         files = _analysis_files(str(analysis["id"]))
         file_urls = {str(row.get("file_kind")): row.get("drive_web_url") or "" for row in files}
         original_file = next((row for row in files if row.get("file_kind") == "excel_original"), {})
@@ -663,7 +673,11 @@ def load_persisted_analyses(year: int = 2026) -> list[dict[str, Any]]:
                 "result_rows": result_rows,
                 "file_urls": file_urls,
                 "updated_at": analysis.get("updated_at") or analysis.get("inserted_at"),
-                "point_count": analysis.get("point_count") or len({row.get("source_row") for row in result_rows}),
+                # Corrige também análises antigas cujo point_count foi salvo
+                # como quantidade de linhas ponto-elemento ou de resultados.
+                "point_count": _distinct_point_count(points) or _distinct_point_count(
+                    result_rows
+                ),
                 "outlier_count": analysis.get("outlier_count") or 0,
                 "attention_count": analysis.get("attention_count") or 0,
             }

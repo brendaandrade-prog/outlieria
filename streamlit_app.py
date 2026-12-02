@@ -1023,7 +1023,18 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
         result["graph_crop"] = result["polygon_index"].map(shp_fields).fillna("Campo não informado")
     evidence = select_evidence(result)
     attention = result[result.final_status == "atenção"].copy()
-    return {"polygons": polygons, "result": result, "evidence": evidence, "attention": attention, "client_name": client_name, "farm_name": farm_name, "area_ha": sum(p.area_ha for p in polygons), "elements": elements, "radius_m": radius_m}
+    return {
+        "polygons": polygons,
+        "result": result,
+        "evidence": evidence,
+        "attention": attention,
+        "client_name": client_name,
+        "farm_name": farm_name,
+        "area_ha": sum(p.area_ha for p in polygons),
+        "elements": elements,
+        "radius_m": radius_m,
+        "point_count": count_distinct_points(sample),
+    }
 
 
 def build_persisted_analysis(payload: dict[str, object]) -> dict[str, object]:
@@ -1071,6 +1082,24 @@ def build_persisted_analysis(payload: dict[str, object]) -> dict[str, object]:
     }
 
 
+def count_distinct_points(frame: pd.DataFrame, year: str = CURRENT_YEAR) -> int:
+    """Conta pontos distintos, não linhas ponto-elemento, no ano solicitado."""
+    if frame is None or frame.empty:
+        return 0
+    filtered = frame.copy()
+    if "year" in filtered.columns:
+        filtered = filtered[filtered["year"].astype(str) == str(year)]
+    if filtered.empty:
+        return 0
+    identity_columns = [
+        column for column in ("source_row", "point_id", "longitude", "latitude")
+        if column in filtered.columns
+    ]
+    if not identity_columns:
+        return len(filtered)
+    return int(filtered[identity_columns].drop_duplicates().shape[0])
+
+
 def build_vision_snapshot(analyses: list[dict[str, object]]) -> pd.DataFrame | None:
     frames = [analysis["result"] for analysis in analyses if isinstance(analysis.get("result"), pd.DataFrame) and not analysis["result"].empty]
     return pd.concat(frames, ignore_index=True).copy() if frames else None
@@ -1092,11 +1121,19 @@ def rehydrate_persisted_analysis(payload: dict[str, object]) -> dict[str, object
     """Recupera a fonte persistida e reconstrói o limite SHP do mapa."""
     result_rows = payload.get("result_rows") or []
     record = build_persisted_analysis(payload)
-    if not cloud_storage_configured() or not payload.get("analysis_id"):
+    if not payload.get("analysis_id"):
+        return record
+    if not cloud_storage_configured():
+        record["boundary_rehydration_error"] = (
+            "As credenciais do Google Drive não estão configuradas; "
+            "o SHP persistido não pode ser recuperado para desenhar o limite."
+        )
         return record
     try:
         source = download_persisted_source(str(payload["analysis_id"]))
         polygons = read_polygons(source["shp"])
+        if not polygons or not any(getattr(polygon, "geometry", None) is not None for polygon in polygons):
+            raise RuntimeError("O arquivo SHP persistido foi recuperado, mas não contém geometrias válidas.")
         record["polygons"] = polygons
         record["shp_bytes"] = source["shp"]
         record["original"] = source.get("excel_original", b"")
@@ -1134,7 +1171,7 @@ def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_
                 client_name=processed["client_name"], farm_name=processed["farm_name"], year=int(CURRENT_YEAR),
                 radius_m=processed["radius_m"], original=original_bytes, shp_bytes=shp_bytes,
                 reanalysis=reanalysis_bytes, original_name=excel_name, shp_name=shp_name,
-                area_ha=processed["area_ha"], point_count=len(processed["result"]),
+                area_ha=processed["area_ha"], point_count=int(processed["point_count"]),
                 outlier_count=len(processed["evidence"]), attention_count=len(processed["attention"]),
                 result=processed["result"], lof_min_neighbors=MIN_LOF_NEIGHBORS,
             ) or {}
@@ -1152,6 +1189,7 @@ def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_
         "original": original_bytes, "shp_bytes": shp_bytes, "radius_m": processed["radius_m"],
         "result": processed["result"], "evidence": processed["evidence"], "attention": processed["attention"],
         "polygons": processed["polygons"], "area_ha": processed["area_ha"], "elements": processed["elements"],
+        "point_count": int(processed["point_count"]),
         "file_urls": metadata.get("file_urls", {}),
         "updated_at": metadata.get("updated_at") or datetime.now(ZoneInfo("America/Sao_Paulo")).isoformat(),
         "processed": True,
@@ -1481,7 +1519,12 @@ def main():
                 persisted = []
                 for payload in load_persisted_analyses(int(CURRENT_YEAR)):
                     try:
-                        persisted.append(rehydrate_persisted_analysis(payload))
+                        record = rehydrate_persisted_analysis(payload)
+                        persisted.append(record)
+                        if record.get("boundary_rehydration_error"):
+                            st.session_state.persisted_rehydration_errors.append(
+                                f"{payload.get('client_name') or 'análise'}: {record['boundary_rehydration_error']}"
+                            )
                     except Exception as rehydrate_exc:
                         persisted.append(build_persisted_analysis(payload))
                         st.session_state.persisted_rehydration_errors.append(
@@ -1491,6 +1534,11 @@ def main():
             except Exception as storage_exc:
                 st.warning(f"Não foi possível carregar as análises persistidas: {storage_exc}")
         st.session_state.persisted_analyses_loaded = True
+    if st.session_state.persisted_rehydration_errors:
+        st.warning(
+            "Alguns limites SHP não puderam ser restaurados; os pontos continuam disponíveis. "
+            + " | ".join(st.session_state.persisted_rehydration_errors[:3])
+        )
     # O Streamlit reexecuta o script ao trocar a navegação. Mantemos um
     # snapshot explícito da visão para que essa reexecução não apague os dados
     # exibidos; ele só é substituído quando uma nova análise é processada.
@@ -1686,7 +1734,18 @@ def main():
             st.info("Cliente e fazenda carregados do banco. Esta fonte possui apenas o resumo da análise; não há resultados detalhados por ponto persistidos para exibir.")
             return
         result = result.copy(); result["status_label"] = result.final_status.map({"outlier confirmado":"outlier confirmado", "outlier estatístico":"outlier estatístico", "anomalia temporal":"anomalia temporal", "anomalia espacial":"anomalia espacial", "atenção":"atenção", "normal":"padrão"})
-        points = result[["source_row", "point_id"]].drop_duplicates().shape[0]; outliers = int((result.final_status == "outlier confirmado").sum()); crops = result.crop.nunique()
+        matching_analyses = [
+            analysis for analysis in st.session_state.analyses
+            if str(analysis.get("client_name", "")) == selected_client
+            and str(analysis.get("farm_name", "")) == selected_farm
+        ]
+        persisted_point_total = sum(
+            int(analysis.get("point_count") or 0)
+            for analysis in matching_analyses
+            if int(analysis.get("point_count") or 0) > 0
+        )
+        points = persisted_point_total or count_distinct_points(result)
+        outliers = int((result.final_status == "outlier confirmado").sum()); crops = result.crop.nunique()
         selected_polygons = []
         for analysis in st.session_state.analyses:
             if str(analysis.get("client_name", "")) == selected_client and str(analysis.get("farm_name", "")) == selected_farm:
