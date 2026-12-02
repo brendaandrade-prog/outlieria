@@ -245,7 +245,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
         ph_row = checked[(checked.sample_index == 2) & (checked.element == "PH")].iloc[0]
         self.assertEqual(ca_row["rule_status"], "outlier")
         self.assertEqual(ca_row["ca_mg_status"], "outlier: Ca <= Mg")
-        self.assertEqual(ph_row["rule_status"], "atenção")
+        self.assertEqual(ph_row["rule_status"], "outlier")
         self.assertIn("extremo", ph_row["extreme_status"])
 
     def test_cycle_three_does_not_apply_ca_mg_or_extremes(self):

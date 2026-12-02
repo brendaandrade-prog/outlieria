@@ -474,8 +474,8 @@ def apply_cycle_rules(result: pd.DataFrame, cycle_current: int) -> pd.DataFrame:
         frame = apply_extreme_values_rule(frame)
         ca_alert = frame["ca_mg_status"].astype(str).ne("")
         extreme_alert = frame["extreme_status"].astype(str).ne("")
-        frame.loc[ca_alert, "rule_status"] = "outlier"
-        frame.loc[~ca_alert & extreme_alert, "rule_status"] = "atenção"
+        ph_smp_alert = frame.get("ph_smp_status", pd.Series("", index=frame.index)).astype(str).eq("anomalia: pH > SMP")
+        frame.loc[ca_alert | extreme_alert | ph_smp_alert, "rule_status"] = "outlier"
     else:
         frame["ca_mg_status"] = "não aplicado: ciclo atual a partir do 3º"
         frame["extreme_status"] = "não aplicado: ciclo atual a partir do 3º"
