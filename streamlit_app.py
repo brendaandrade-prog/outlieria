@@ -1143,7 +1143,14 @@ def rehydrate_persisted_analysis(payload: dict[str, object]) -> dict[str, object
     try:
         # O mapa precisa apenas do SHP. O Excel original pode ser grande e já
         # possui uma reanálise persistida no Drive para download via link.
-        source = download_persisted_source(str(payload["analysis_id"]), include_excel=False)
+        try:
+            source = download_persisted_source(str(payload["analysis_id"]), include_excel=False)
+        except TypeError as download_exc:
+            # Compatibilidade durante deploys em que o módulo cloud_storage
+            # antigo ainda está em cache e não conhece include_excel.
+            if "include_excel" not in str(download_exc):
+                raise
+            source = download_persisted_source(str(payload["analysis_id"]))
         polygons = read_polygons(source["shp"])
         if not polygons or not any(getattr(polygon, "geometry", None) is not None for polygon in polygons):
             raise RuntimeError("O arquivo SHP persistido foi recuperado, mas não contém geometrias válidas.")
