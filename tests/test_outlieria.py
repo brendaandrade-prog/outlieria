@@ -177,6 +177,23 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertTrue((result["ml_radius_m"] == 300).all())
         self.assertIn("10-20 cm", set(result["depth"]) if "depth" in result else {"10-20 cm"})
 
+    @unittest.skipUnless(app.LOF_AVAILABLE, "scikit-learn não está instalado neste ambiente")
+    def test_farm_wide_neighbors_cross_crop_but_keep_depth_separate(self):
+        historical = pd.DataFrame([
+            {"year": "2023", "crop": "L01", "depth": "0-10 cm", "longitude": -50.010, "latitude": -20.0, "PH": 5.0},
+            {"year": "2023", "crop": "L02", "depth": "0-10 cm", "longitude": -50.000, "latitude": -20.0, "PH": 5.1},
+            {"year": "2023", "crop": "L02", "depth": "0-10 cm", "longitude": -50.0002, "latitude": -20.0, "PH": 5.2},
+            {"year": "2023", "crop": "L02", "depth": "0-10 cm", "longitude": -50.0004, "latitude": -20.0, "PH": 5.3},
+            {"year": "2023", "crop": "L02", "depth": "10-20 cm", "longitude": -50.0001, "latitude": -20.0, "PH": 5.4},
+        ])
+        target = pd.Series({"crop": "L01", "depth": "0-10 cm", "longitude": -50.0001, "latitude": -20.0, "PH": 5.2})
+        by_crop = app.eligible_lof_neighbors(target, historical, "PH", 300)
+        farm_wide = app.eligible_lof_neighbors(target, historical, "PH", 300, farm_wide=True)
+        self.assertEqual(len(by_crop), 0)
+        self.assertEqual(len(farm_wide), 3)
+        self.assertEqual(set(farm_wide["crop"]), {"L02"})
+        self.assertEqual(set(farm_wide["depth"]), {"0-10 cm"})
+
     def test_classification_uses_lof_and_regression_only(self):
         base = {"status": "normal", "ml_status": "anomalia espacial", "reg_status": "anomalia temporal"}
         self.assertEqual(app.combine_detection(base), "outlier confirmado")

@@ -419,11 +419,10 @@ def classify(sample: pd.DataFrame, elements: list[str], radius_m: float = MAX_DI
     return pd.DataFrame(results), pd.DataFrame(evidence), pd.DataFrame(attention)
 
 
-def eligible_lof_neighbors(target: pd.Series, reference: pd.DataFrame, element: str, radius_m: float, exclude_index=None) -> pd.DataFrame:
-    candidates = reference[
-        (reference["crop"].astype(str) == str(target["crop"])) &
-        (reference["depth"].astype(str) == str(target["depth"]))
-    ].copy()
+def eligible_lof_neighbors(target: pd.Series, reference: pd.DataFrame, element: str, radius_m: float, exclude_index=None, farm_wide: bool = False) -> pd.DataFrame:
+    candidates = reference[reference["depth"].astype(str) == str(target["depth"])].copy()
+    if not farm_wide:
+        candidates = candidates[candidates["crop"].astype(str) == str(target["crop"])].copy()
     if exclude_index is not None:
         candidates = candidates[candidates.index != exclude_index]
     if candidates.empty:
@@ -445,9 +444,10 @@ def build_lof_features(
     minimum_neighbors: int = MIN_LOF_NEIGHBORS,
     cohort_values=None,
     historical_distribution_values=None,
+    farm_wide: bool = False,
 ):
     """Monta o vetor regional de um ponto usando apenas seu histórico local."""
-    neighbors = eligible_lof_neighbors(target, reference, element, radius_m, exclude_index)
+    neighbors = eligible_lof_neighbors(target, reference, element, radius_m, exclude_index, farm_wide=farm_wide)
     values = neighbors[element]
     value = pd.to_numeric(pd.Series([target[element]]), errors="coerce").iloc[0]
     if pd.isna(value) or len(values) < minimum_neighbors:
@@ -487,10 +487,10 @@ def build_lof_features(
     }
 
 
-def train_lof_group(historical: pd.DataFrame, element: str, radius_m: float, minimum_neighbors: int = MIN_LOF_NEIGHBORS):
+def train_lof_group(historical: pd.DataFrame, element: str, radius_m: float, minimum_neighbors: int = MIN_LOF_NEIGHBORS, farm_wide: bool = False):
     feature_rows = []
     for index, target in historical.iterrows():
-        features = build_lof_features(target, historical, element, radius_m, exclude_index=index, minimum_neighbors=minimum_neighbors)
+        features = build_lof_features(target, historical, element, radius_m, exclude_index=index, minimum_neighbors=minimum_neighbors, farm_wide=farm_wide)
         if features is not None:
             features["sample_index"] = index
             feature_rows.append(features)
@@ -520,6 +520,7 @@ def score_lof_current(
     minimum_neighbors: int = MIN_LOF_NEIGHBORS,
     cohort_values=None,
     historical_distribution_values=None,
+    farm_wide: bool = False,
 ):
     predictions = []
     for index, target in current.iterrows():
@@ -528,6 +529,7 @@ def score_lof_current(
             minimum_neighbors=minimum_neighbors,
             cohort_values=cohort_values,
             historical_distribution_values=historical_distribution_values,
+            farm_wide=farm_wide,
         )
         if features is None:
             continue
@@ -560,8 +562,8 @@ def score_lof_current(
     return pd.DataFrame(predictions)
 
 
-def run_spatial_lof(sample: pd.DataFrame, elements: list[str], radius_m: float) -> pd.DataFrame:
-    """Treina e aplica LOF por lavoura, profundidade e elemento, sem usar 2026 no treino."""
+def run_spatial_lof(sample: pd.DataFrame, elements: list[str], radius_m: float, farm_wide: bool = False) -> pd.DataFrame:
+    """Treina/aplica LOF por lavoura ou, no modo experimental, por fazenda e profundidade."""
     if not LOF_AVAILABLE:
         # O LOF é opcional para não impedir a importação da planilha quando o
         # ambiente ainda está instalando ou não consegue carregar o sklearn.
@@ -572,16 +574,20 @@ def run_spatial_lof(sample: pd.DataFrame, elements: list[str], radius_m: float) 
     for element in elements:
         if is_ignored_element(element):
             continue
-        for crop in current["crop"].dropna().unique():
+        crop_groups = [None] if farm_wide else current["crop"].dropna().unique()
+        for crop in crop_groups:
             for depth in current["depth"].dropna().unique():
-                historical_group = historical[(historical["crop"].astype(str) == str(crop)) & (historical["depth"].astype(str) == str(depth))].copy()
-                current_group = current[(current["crop"].astype(str) == str(crop)) & (current["depth"].astype(str) == str(depth))].copy()
+                historical_group = historical[historical["depth"].astype(str) == str(depth)].copy()
+                current_group = current[current["depth"].astype(str) == str(depth)].copy()
+                if not farm_wide:
+                    historical_group = historical_group[historical_group["crop"].astype(str) == str(crop)].copy()
+                    current_group = current_group[current_group["crop"].astype(str) == str(crop)].copy()
                 if current_group.empty:
                     continue
-                trained = train_lof_group(historical_group, element, radius_m, MIN_LOF_NEIGHBORS) if not historical_group.empty else None
+                trained = train_lof_group(historical_group, element, radius_m, MIN_LOF_NEIGHBORS, farm_wide=farm_wide) if not historical_group.empty else None
                 fallback_rows = []
                 for current_index, target in current_group.iterrows():
-                    neighbors = eligible_lof_neighbors(target, historical_group, element, radius_m)
+                    neighbors = eligible_lof_neighbors(target, historical_group, element, radius_m, farm_wide=farm_wide)
                     neighbor_count = len(neighbors)
                     if neighbor_count < MIN_LOF_NEIGHBORS:
                         fallback_rows.append({"sample_index": current_index, "element": element, "ml_status": "dados insuficientes", "ml_score": np.nan, "ml_neighbor_count": neighbor_count, "ml_k_effective": np.nan, "ml_radius_m": radius_m, "ml_rule": f"LOF não calculado: {neighbor_count} vizinhos elegíveis; mínimo={MIN_LOF_NEIGHBORS}; raio={radius_m:g} m", "ml_mean_distance_m": np.nan, "ml_regional_median": np.nan, "ml_reference_scope": "distribuição histórica espacial da mesma região", "ml_historical_percentile": np.nan, "ml_historical_distribution_shift": np.nan, "ml_current_cohort_shift": np.nan})
@@ -593,18 +599,19 @@ def run_spatial_lof(sample: pd.DataFrame, elements: list[str], radius_m: float) 
                 historical_distribution = []
                 current_values = pd.to_numeric(current_group[element], errors="coerce").dropna().tolist()
                 for _, current_target in current_group.iterrows():
-                    local = eligible_lof_neighbors(current_target, historical_group, element, radius_m)
+                    local = eligible_lof_neighbors(current_target, historical_group, element, radius_m, farm_wide=farm_wide)
                     historical_distribution.extend(local[element].tolist())
                 historical_distribution = pd.to_numeric(pd.Series(historical_distribution), errors="coerce").dropna().drop_duplicates().tolist()
                 scored = score_lof_current(
                     current_group, historical_group, element, radius_m, trained,
                     MIN_LOF_NEIGHBORS, cohort_values=current_values,
-                    historical_distribution_values=historical_distribution,
+                    historical_distribution_values=historical_distribution, farm_wide=farm_wide,
                 ) if trained is not None else pd.DataFrame()
                 if fallback_rows:
                     scored = pd.concat([scored, pd.DataFrame(fallback_rows)], ignore_index=True)
                 if not scored.empty:
-                    scored["crop"] = crop
+                    if not farm_wide:
+                        scored["crop"] = crop
                     scored["depth"] = depth
                     predictions.append(scored)
     return pd.concat(predictions, ignore_index=True) if predictions else pd.DataFrame()
@@ -623,16 +630,15 @@ def combine_detection(row):
     return "normal"
 
 
-def spatial_temporal_reference(target: pd.Series, historical: pd.DataFrame, element: str, radius_m: float) -> list[tuple[int, float, float]]:
+def spatial_temporal_reference(target: pd.Series, historical: pd.DataFrame, element: str, radius_m: float, farm_wide: bool = False) -> list[tuple[int, float, float]]:
     """Reconstrói a série da coordenada usando os registros mais próximos de cada ciclo.
 
     O ID não participa da seleção. Em cada ano, os até cinco pontos mais próximos
     da coordenada do alvo são combinados por peso inverso da distância.
     """
-    candidates = historical[
-        (historical["crop"].astype(str) == str(target["crop"])) &
-        (historical["depth"].astype(str) == str(target["depth"]))
-    ].copy()
+    candidates = historical[historical["depth"].astype(str) == str(target["depth"])].copy()
+    if not farm_wide:
+        candidates = candidates[candidates["crop"].astype(str) == str(target["crop"])].copy()
     if candidates.empty:
         return []
     candidates["value_numeric"] = pd.to_numeric(candidates[element], errors="coerce")
@@ -659,7 +665,7 @@ def spatial_temporal_reference(target: pd.Series, historical: pd.DataFrame, elem
     return sorted(series)
 
 
-def run_spatial_regression(sample: pd.DataFrame, elements: list[str], radius_m: float) -> pd.DataFrame:
+def run_spatial_regression(sample: pd.DataFrame, elements: list[str], radius_m: float, farm_wide: bool = False) -> pd.DataFrame:
     """Avalia a tendência temporal da localização, sem parear IDs entre ciclos."""
     historical = sample[sample["year"].astype(str) != CURRENT_YEAR].copy()
     current = sample[sample["year"].astype(str) == CURRENT_YEAR].copy()
@@ -671,7 +677,7 @@ def run_spatial_regression(sample: pd.DataFrame, elements: list[str], radius_m: 
             value = pd.to_numeric(pd.Series([target[element]]), errors="coerce").iloc[0]
             if pd.isna(value):
                 continue
-            series = spatial_temporal_reference(target, historical, element, radius_m)
+            series = spatial_temporal_reference(target, historical, element, radius_m, farm_wide=farm_wide)
             if len(series) < MIN_REGRESSION_CYCLES:
                 predictions.append({
                     "sample_index": index, "element": element, "reg_status": "dados insuficientes",
@@ -992,7 +998,7 @@ def normalise_result_frame(result: pd.DataFrame, radius_m: float = MAX_DISTANCE_
     return frame
 
 
-def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: float) -> dict[str, object]:
+def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: float, farm_wide: bool = False) -> dict[str, object]:
     """Processa uma fonte completa sem depender de widgets Streamlit."""
     polygons = read_polygons(shp_bytes)
     shp_producer, shp_farm = shp_source_names(polygons)
@@ -1004,7 +1010,7 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
         raise ValueError("Nenhum elemento numérico elegível foi encontrado para a análise.")
     result, _, _ = classify(sample, elements, radius_m)
     result = locate_ibge(result)
-    lof_result = run_spatial_lof(sample, elements, radius_m)
+    lof_result = run_spatial_lof(sample, elements, radius_m, farm_wide=farm_wide)
     if lof_result.empty:
         result["ml_status"] = "dados insuficientes"
         result["ml_score"] = np.nan
@@ -1025,7 +1031,7 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
     result["ml_radius_m"] = result["ml_radius_m"].fillna(radius_m)
     result["ml_rule"] = result["ml_rule"].fillna(f"LOF não calculado; mínimo={MIN_LOF_NEIGHBORS}; raio={radius_m:g} m")
     try:
-        regression_result = run_spatial_regression(sample, elements, radius_m)
+        regression_result = run_spatial_regression(sample, elements, radius_m, farm_wide=farm_wide)
     except Exception:
         regression_result = pd.DataFrame()
     if regression_result.empty:
@@ -1061,6 +1067,8 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
         "area_ha": sum(p.area_ha for p in polygons),
         "elements": elements,
         "radius_m": radius_m,
+        "farm_wide_neighbors": bool(farm_wide),
+        "neighbor_scope": "fazenda inteira (teste)" if farm_wide else "lavoura",
         "point_count": count_distinct_points(sample),
     }
 
@@ -1207,9 +1215,9 @@ def rehydrate_persisted_analysis(payload: dict[str, object]) -> dict[str, object
         return record
 
 
-def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_m: float, excel_name: str, shp_name: str) -> tuple[dict[str, object], str | None]:
+def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_m: float, excel_name: str, shp_name: str, farm_wide: bool = False) -> tuple[dict[str, object], str | None]:
     """Processa e persiste uma fonte em uma tarefa independente da navegação."""
-    processed = process_source_bytes(original_bytes, shp_bytes, radius_m)
+    processed = process_source_bytes(original_bytes, shp_bytes, radius_m, farm_wide=farm_wide)
     reanalysis_bytes = export_individual(original_bytes, processed["evidence"], processed["radius_m"])
     metadata: dict[str, object] = {}
     message = None
@@ -1624,11 +1632,19 @@ def main():
         shp_name_cached = st.session_state.get("uploaded_shp_name", "limite.shp")
         with c3:
             radius_m = st.number_input("Raio regional (m)", min_value=1.0, max_value=100000.0, value=active_radius, step=10.0, format="%.0f", help="Distância usada para selecionar o histórico regional de cada ponto. Utilize sempre o raio do maior grid para a comparação.", key="radius_m")
+        farm_wide_neighbors = st.checkbox(
+            "Usar vizinhança de toda a fazenda (teste)",
+            value=False,
+            help="Ignora os limites individuais das lavouras para encontrar vizinhos dentro do raio. Elemento e profundidade continuam separados.",
+            key="farm_wide_neighbors",
+        )
         if not LOF_AVAILABLE:
             st.caption("LOF indisponível até a instalação do scikit-learn pelo requirements.txt.")
         else:
-            st.caption(f"LOF espacial ativo automaticamente: mínimo de {MIN_LOF_NEIGHBORS} vizinhos, sem misturar lavoura ou profundidade.")
-        st.markdown("<p class='lead' style='font-size:12px'>O raio informado neste campo controla dinamicamente os vizinhos de cada ponto. O valor é aplicado separadamente por lavoura, elemento e profundidade e fica registrado na análise. A consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
+            scope_caption = "toda a fazenda (teste; sem misturar profundidade)" if farm_wide_neighbors else "lavoura e profundidade"
+            st.caption(f"LOF espacial ativo automaticamente: mínimo de {MIN_LOF_NEIGHBORS} vizinhos, separado por {scope_caption}.")
+        scope_text = "toda a fazenda, ignorando limites de lavoura" if farm_wide_neighbors else "cada lavoura"
+        st.markdown(f"<p class='lead' style='font-size:12px'>O raio informado neste campo controla dinamicamente os vizinhos de cada ponto. O valor é aplicado por elemento e profundidade, considerando {scope_text}, e fica registrado na análise. A consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
         action_left, action_right = st.columns([1, 1])
         with action_left:
             available = bool(st.session_state.analyses)
@@ -1643,7 +1659,7 @@ def main():
                 st.info("Processamento em andamento; você pode trocar de navegação sem interrompê-lo.")
             else:
                 st.session_state.processing_future = PROCESS_EXECUTOR.submit(
-                    process_uploaded_source_job, excel_bytes, shp_bytes_cached, radius_m, excel_name, shp_name_cached
+                    process_uploaded_source_job, excel_bytes, shp_bytes_cached, radius_m, excel_name, shp_name_cached, farm_wide_neighbors
                 )
                 st.info("Processamento iniciado. A troca de navegação não interromperá esta análise.")
         processing_future = st.session_state.get("processing_future")
