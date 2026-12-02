@@ -562,8 +562,8 @@ def score_lof_current(
     return pd.DataFrame(predictions)
 
 
-def run_spatial_lof(sample: pd.DataFrame, elements: list[str], radius_m: float, farm_wide: bool = False) -> pd.DataFrame:
-    """Treina/aplica LOF por lavoura ou, no modo experimental, por fazenda e profundidade."""
+def run_spatial_lof(sample: pd.DataFrame, elements: list[str], radius_m: float, farm_wide: bool = True) -> pd.DataFrame:
+    """Treina/aplica LOF por fazenda e profundidade, atravessando limites de lavoura."""
     if not LOF_AVAILABLE:
         # O LOF é opcional para não impedir a importação da planilha quando o
         # ambiente ainda está instalando ou não consegue carregar o sklearn.
@@ -630,7 +630,7 @@ def combine_detection(row):
     return "normal"
 
 
-def spatial_temporal_reference(target: pd.Series, historical: pd.DataFrame, element: str, radius_m: float, farm_wide: bool = False) -> list[tuple[int, float, float]]:
+def spatial_temporal_reference(target: pd.Series, historical: pd.DataFrame, element: str, radius_m: float, farm_wide: bool = True) -> list[tuple[int, float, float]]:
     """Reconstrói a série da coordenada usando os registros mais próximos de cada ciclo.
 
     O ID não participa da seleção. Em cada ano, os até cinco pontos mais próximos
@@ -665,7 +665,7 @@ def spatial_temporal_reference(target: pd.Series, historical: pd.DataFrame, elem
     return sorted(series)
 
 
-def run_spatial_regression(sample: pd.DataFrame, elements: list[str], radius_m: float, farm_wide: bool = False) -> pd.DataFrame:
+def run_spatial_regression(sample: pd.DataFrame, elements: list[str], radius_m: float, farm_wide: bool = True) -> pd.DataFrame:
     """Avalia a tendência temporal da localização, sem parear IDs entre ciclos."""
     historical = sample[sample["year"].astype(str) != CURRENT_YEAR].copy()
     current = sample[sample["year"].astype(str) == CURRENT_YEAR].copy()
@@ -833,7 +833,7 @@ def export_individual(original: bytes, evidence: pd.DataFrame, radius_m: float =
     ph_smp_fill = PatternFill("solid", fgColor="FFF2CC")
     sheet.cell(1, 1).comment = Comment(
         f"Configuração Outlieria: ano analisado {CURRENT_YEAR}; raio regional usado por ponto {radius_m:g} m; "
-        f"LOF por lavoura, elemento e profundidade; mínimo de {MIN_LOF_NEIGHBORS} vizinhos; "
+        f"LOF por fazenda, elemento e profundidade, ignorando limites entre lavouras; mínimo de {MIN_LOF_NEIGHBORS} vizinhos; "
         f"limiar LOF no percentil {LOF_THRESHOLD_PERCENTILE:g} dos scores históricos; regressão temporal espacial Theil-Sen com mínimo de {MIN_REGRESSION_CYCLES} ciclos.",
         "Outlieria",
     )
@@ -1004,7 +1004,7 @@ def normalise_result_frame(result: pd.DataFrame, radius_m: float = MAX_DISTANCE_
     return frame
 
 
-def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: float, farm_wide: bool = False) -> dict[str, object]:
+def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: float, farm_wide: bool = True) -> dict[str, object]:
     """Processa uma fonte completa sem depender de widgets Streamlit."""
     polygons = read_polygons(shp_bytes)
     shp_producer, shp_farm = shp_source_names(polygons)
@@ -1221,7 +1221,7 @@ def rehydrate_persisted_analysis(payload: dict[str, object]) -> dict[str, object
         return record
 
 
-def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_m: float, excel_name: str, shp_name: str, farm_wide: bool = False) -> tuple[dict[str, object], str | None]:
+def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_m: float, excel_name: str, shp_name: str, farm_wide: bool = True) -> tuple[dict[str, object], str | None]:
     """Processa e persiste uma fonte em uma tarefa independente da navegação."""
     processed = process_source_bytes(original_bytes, shp_bytes, radius_m, farm_wide=farm_wide)
     reanalysis_bytes = export_individual(original_bytes, processed["evidence"], processed["radius_m"])
@@ -1638,19 +1638,11 @@ def main():
         shp_name_cached = st.session_state.get("uploaded_shp_name", "limite.shp")
         with c3:
             radius_m = st.number_input("Raio regional (m)", min_value=1.0, max_value=100000.0, value=active_radius, step=10.0, format="%.0f", help="Distância usada para selecionar o histórico regional de cada ponto. Utilize sempre o raio do maior grid para a comparação.", key="radius_m")
-        farm_wide_neighbors = st.checkbox(
-            "Usar vizinhança de toda a fazenda (teste)",
-            value=False,
-            help="Ignora os limites individuais das lavouras para encontrar vizinhos dentro do raio. Elemento e profundidade continuam separados.",
-            key="farm_wide_neighbors",
-        )
         if not LOF_AVAILABLE:
             st.caption("LOF indisponível até a instalação do scikit-learn pelo requirements.txt.")
         else:
-            scope_caption = "toda a fazenda (teste; sem misturar profundidade)" if farm_wide_neighbors else "lavoura e profundidade"
-            st.caption(f"LOF espacial ativo automaticamente: mínimo de {MIN_LOF_NEIGHBORS} vizinhos, separado por {scope_caption}.")
-        scope_text = "toda a fazenda, ignorando limites de lavoura" if farm_wide_neighbors else "cada lavoura"
-        st.markdown(f"<p class='lead' style='font-size:12px'>O raio informado neste campo controla dinamicamente os vizinhos de cada ponto. O valor é aplicado por elemento e profundidade, considerando {scope_text}, e fica registrado na análise. A consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
+            st.caption(f"LOF espacial ativo automaticamente: mínimo de {MIN_LOF_NEIGHBORS} vizinhos em toda a fazenda, sem misturar profundidade.")
+        st.markdown("<p class='lead' style='font-size:12px'>O raio informado neste campo controla dinamicamente os vizinhos de cada ponto. O valor é aplicado por elemento e profundidade, considerando toda a fazenda e ignorando limites entre lavouras. Essa regra fica registrada na análise. A consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
         action_left, action_right = st.columns([1, 1])
         with action_left:
             available = bool(st.session_state.analyses)
@@ -1665,7 +1657,7 @@ def main():
                 st.info("Processamento em andamento; você pode trocar de navegação sem interrompê-lo.")
             else:
                 st.session_state.processing_future = PROCESS_EXECUTOR.submit(
-                    process_uploaded_source_job, excel_bytes, shp_bytes_cached, radius_m, excel_name, shp_name_cached, farm_wide_neighbors
+                    process_uploaded_source_job, excel_bytes, shp_bytes_cached, radius_m, excel_name, shp_name_cached, True
                 )
                 st.info("Processamento iniciado. A troca de navegação não interromperá esta análise.")
         processing_future = st.session_state.get("processing_future")
@@ -1852,7 +1844,7 @@ def main():
                 render_spatial_map(chart, polygons=selected_polygons)
         with c2:
             analysis_radius = float(current.get("radius_m", active_radius))
-            st.markdown(f"<div class='source-card'><div class='section-kicker'>regra aplicada</div><h3>Último ano,<br><em>sem misturar.</em></h3><p>LOF e regressão usam a coordenada, separadamente por lavoura, elemento e profundidade. Os ciclos são relacionados espacialmente, nunca pelo ID. O LOF exige pelo menos {MIN_LOF_NEIGHBORS} vizinhos e a regressão {MIN_REGRESSION_CYCLES} ciclos.</p><hr><b>{analysis_radius:g} m</b><br><span class='mono'>raio espacial ativo · coordenada como referência</span></div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='source-card'><div class='section-kicker'>regra aplicada</div><h3>Último ano,<br><em>fazenda inteira.</em></h3><p>LOF e regressão usam a coordenada em toda a fazenda, ignorando limites entre lavouras e mantendo a separação por elemento e profundidade. Os ciclos são relacionados espacialmente, nunca pelo ID. O LOF exige pelo menos {MIN_LOF_NEIGHBORS} vizinhos e a regressão {MIN_REGRESSION_CYCLES} ciclos.</p><hr><b>{analysis_radius:g} m</b><br><span class='mono'>raio espacial ativo · coordenada como referência</span></div>", unsafe_allow_html=True)
         st.markdown("<div class='section-head'><div><div class='section-kicker'>02 / inspeção</div><h2>Pontos da planilha 2026</h2></div></div>", unsafe_allow_html=True)
         # Além dos outliers confirmados, a validação química pH/SMP precisa ser
         # exibida mesmo quando LOF e regressão não confirmam o ponto.
