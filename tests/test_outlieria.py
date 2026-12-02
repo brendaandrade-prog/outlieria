@@ -83,6 +83,15 @@ class OutlieriaSpatialTests(unittest.TestCase):
         ])
         self.assertEqual(app.count_outlier_results(frame), 2)
 
+    def test_table_alerts_includes_attention_and_all_outlier_statuses(self):
+        frame = pd.DataFrame([
+            {"final_status": "atenção"},
+            {"final_status": "outlier confirmado"},
+            {"final_status": "outlier estatístico"},
+            {"final_status": "normal"},
+        ])
+        self.assertEqual(len(app.select_table_alerts(frame)), 3)
+
     def test_persisted_results_resolve_legacy_point_references(self):
         def fake_request(path, method="GET", payload=None, params=None):
             if path == "analysis_points":

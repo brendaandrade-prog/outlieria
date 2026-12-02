@@ -762,6 +762,19 @@ def select_evidence(result: pd.DataFrame) -> pd.DataFrame:
     return result[confirmed | ph_smp].copy()
 
 
+def select_table_alerts(result: pd.DataFrame) -> pd.DataFrame:
+    """Seleciona todos os resultados de atenção/outlier para a tabela."""
+    if result.empty:
+        return result.copy()
+    visible_statuses = {
+        "atenção", "outlier confirmado", "outlier estatístico",
+        "anomalia temporal", "anomalia espacial", "outlier",
+    }
+    status = result.get("final_status", pd.Series(index=result.index, dtype=object)).astype(str)
+    ph_smp = result.get("ph_smp_status", pd.Series(index=result.index, dtype=object)).eq("anomalia: pH > SMP")
+    return result[status.isin(visible_statuses) | ph_smp].copy()
+
+
 def locate_ibge(rows: pd.DataFrame) -> pd.DataFrame:
     result = rows.copy()
     result["municipality"] = "Não localizado"
@@ -1529,6 +1542,9 @@ def require_login() -> bool:
             # inclusive baixando os SHP para reconstruir os limites do mapa.
             st.session_state.persisted_analyses_loaded = False
             st.session_state.pop("vision_2026_result", None)
+            st.session_state.pop("table_filter_crop", None)
+            st.session_state.pop("table_filter_depth", None)
+            st.session_state.pop("table_filter_element", None)
             st.session_state.persisted_rehydration_errors = []
             st.rerun()
         st.error("Login ou senha inválidos.")
@@ -1814,7 +1830,7 @@ def main():
         st.markdown("<div class='section-head'><div><div class='section-kicker'>02 / inspeção</div><h2>Pontos da planilha 2026</h2></div></div>", unsafe_allow_html=True)
         # Além dos outliers confirmados, a validação química pH/SMP precisa ser
         # exibida mesmo quando LOF e regressão não confirmam o ponto.
-        table = select_evidence(result)
+        table = select_table_alerts(result)
         # Estado visual original da tabela nativa; os três selects permanecem como filtros.
         header_filters = st.columns([1.2, 1.35, 1.2, 1.2, 1.0, 0.9])
         with header_filters[1]:
