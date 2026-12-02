@@ -1981,18 +1981,15 @@ def main():
             selected_chart_crop = st.selectbox("Lavoura", crop_options, key="vision_chart_crop", label_visibility="collapsed")
             if selected_chart_crop != "Todas":
                 chart = chart[chart.graph_crop.astype(str) == str(selected_chart_crop)].copy()
-            scatter_col, ranking_col = st.columns([3, 1], gap="small")
-            with scatter_col:
-                if not chart.empty:
-                    y_domain = current_year_axis_domain(result, element, depth)
-                    render_scatter(chart, y_domain=y_domain, element_name=element)
-                    st.markdown("<div class='section-kicker' style='margin-top:18px'>02 / posição espacial</div><h3 style='margin-top:4px'>Onde estão os pontos selecionados</h3><p class='lead' style='font-size:12px'>Use a roda do mouse para aproximar ou afastar e arraste o mapa para navegar. A imagem de satélite Esri aparece ao fundo, com o limite do SHP e os pontos analíticos sobrepostos.</p>", unsafe_allow_html=True)
-                    render_spatial_map(chart, polygons=selected_polygons)
-            with ranking_col:
-                render_confirmed_outlier_bars(result)
-        with c2:
+            if not chart.empty:
+                y_domain = current_year_axis_domain(result, element, depth)
+                render_scatter(chart, y_domain=y_domain, element_name=element)
+                st.markdown("<div class='section-kicker' style='margin-top:18px'>02 / posição espacial</div><h3 style='margin-top:4px'>Onde estão os pontos selecionados</h3><p class='lead' style='font-size:12px'>Use a roda do mouse para aproximar ou afastar e arraste o mapa para navegar. A imagem de satélite Esri aparece ao fundo, com o limite do SHP e os pontos analíticos sobrepostos.</p>", unsafe_allow_html=True)
+                render_spatial_map(chart, polygons=selected_polygons)
             analysis_radius = float(current.get("radius_m", active_radius))
-            st.markdown(f"<div class='source-card'><div class='section-kicker'>regra aplicada</div><h3>Último ano,<br><em>fazenda inteira.</em></h3><p>LOF e regressão usam a coordenada em toda a fazenda, ignorando limites entre lavouras e mantendo a separação por elemento e profundidade. Os ciclos são relacionados espacialmente, nunca pelo ID. O LOF exige pelo menos {MIN_LOF_NEIGHBORS} vizinhos e a regressão {MIN_REGRESSION_CYCLES} ciclos.</p><hr><b>{analysis_radius:g} m</b><br><span class='mono'>raio espacial ativo · coordenada como referência</span></div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='source-card' style='margin-top:18px'><div class='section-kicker'>regra aplicada</div><h3>Último ano,<br><em>fazenda inteira.</em></h3><p>LOF e regressão usam a coordenada em toda a fazenda, ignorando limites entre lavouras e mantendo a separação por elemento e profundidade. Os ciclos são relacionados espacialmente, nunca pelo ID. O LOF exige pelo menos {MIN_LOF_NEIGHBORS} vizinhos e a regressão {MIN_REGRESSION_CYCLES} ciclos.</p><hr><b>{analysis_radius:g} m</b><br><span class='mono'>raio espacial ativo · coordenada como referência</span></div>", unsafe_allow_html=True)
+        with c2:
+            render_confirmed_outlier_bars(result)
         st.markdown("<div class='section-head'><div><div class='section-kicker'>02 / inspeção</div><h2>Pontos da planilha 2026</h2></div></div>", unsafe_allow_html=True)
         # Além dos outliers confirmados, a validação química pH/SMP precisa ser
         # exibida mesmo quando LOF e regressão não confirmam o ponto.
