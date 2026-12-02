@@ -1088,7 +1088,7 @@ def build_persisted_analysis(payload: dict[str, object]) -> dict[str, object]:
         "file_urls": payload.get("file_urls", {}),
         "updated_at": payload.get("updated_at"),
         "point_count": payload.get("point_count", 0),
-        "outlier_count": payload.get("outlier_count", count_distinct_outliers(result)),
+        "outlier_count": payload.get("outlier_count", count_outlier_results(result)),
         "processed": True,
         "persisted": True,
     }
@@ -1112,12 +1112,14 @@ def count_distinct_points(frame: pd.DataFrame, year: str = CURRENT_YEAR) -> int:
     return int(filtered[identity_columns].drop_duplicates().shape[0])
 
 
-def count_distinct_outliers(frame: pd.DataFrame, year: str = CURRENT_YEAR) -> int:
-    """Conta pontos com outlier confirmado, sem duplicar seus elementos."""
+def count_outlier_results(frame: pd.DataFrame, year: str = CURRENT_YEAR) -> int:
+    """Conta resultados-elemento classificados como outlier confirmado."""
     if frame is None or frame.empty or "final_status" not in frame.columns:
         return 0
-    outliers = frame[frame["final_status"].astype(str).eq("outlier confirmado")].copy()
-    return count_distinct_points(outliers, year)
+    filtered = frame
+    if "year" in filtered.columns:
+        filtered = filtered[filtered["year"].astype(str) == str(year)]
+    return int(filtered["final_status"].astype(str).eq("outlier confirmado").sum())
 
 
 def build_vision_snapshot(analyses: list[dict[str, object]]) -> pd.DataFrame | None:
@@ -1201,7 +1203,7 @@ def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_
                 radius_m=processed["radius_m"], original=original_bytes, shp_bytes=shp_bytes,
                 reanalysis=reanalysis_bytes, original_name=excel_name, shp_name=shp_name,
                 area_ha=processed["area_ha"], point_count=int(processed["point_count"]),
-                outlier_count=count_distinct_outliers(processed["result"]), attention_count=len(processed["attention"]),
+                outlier_count=count_outlier_results(processed["result"]), attention_count=len(processed["attention"]),
                 result=processed["result"], lof_min_neighbors=MIN_LOF_NEIGHBORS,
             ) or {}
             message = "Análise atualizada no Supabase e no Google Drive." if cloud_storage_configured() else "Análise atualizada no Supabase; configure o Google Drive para armazenar os arquivos."
@@ -1219,7 +1221,7 @@ def process_uploaded_source_job(original_bytes: bytes, shp_bytes: bytes, radius_
         "result": processed["result"], "evidence": processed["evidence"], "attention": processed["attention"],
         "polygons": processed["polygons"], "area_ha": processed["area_ha"], "elements": processed["elements"],
         "point_count": int(processed["point_count"]),
-        "outlier_count": count_distinct_outliers(processed["result"]),
+        "outlier_count": count_outlier_results(processed["result"]),
         "file_urls": metadata.get("file_urls", {}),
         "updated_at": metadata.get("updated_at") or datetime.now(ZoneInfo("America/Sao_Paulo")).isoformat(),
         "processed": True,
@@ -1776,9 +1778,11 @@ def main():
         )
         points = persisted_point_total or count_distinct_points(result)
         outliers = sum(
-            count_distinct_outliers(analysis.get("result"), CURRENT_YEAR)
+            int(analysis.get("outlier_count") or count_outlier_results(analysis.get("result"), CURRENT_YEAR))
             for analysis in matching_analyses
-        ) or count_distinct_outliers(result)
+        )
+        if not matching_analyses:
+            outliers = count_outlier_results(result)
         crops = result.crop.nunique()
         selected_polygons = []
         for analysis in st.session_state.analyses:
