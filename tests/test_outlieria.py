@@ -339,6 +339,22 @@ class OutlieriaSpatialTests(unittest.TestCase):
         markup = render_markdown.call_args.args[0]
         self.assertIn(">5</text>", markup)
 
+    def test_confirmed_outlier_bars_rank_elements(self):
+        result = pd.DataFrame([
+            {"year": "2026", "element": "PH", "final_status": "outlier confirmado"},
+            {"year": "2026", "element": "PH", "final_status": "outlier confirmado"},
+            {"year": "2026", "element": "CA", "final_status": "outlier confirmado"},
+            {"year": "2026", "element": "MG", "final_status": "atenção"},
+        ])
+        with patch.object(app.st, "markdown") as render_markdown:
+            app.render_confirmed_outlier_bars(result)
+        markup = render_markdown.call_args.args[0]
+        self.assertIn("Outliers por elemento", markup)
+        self.assertIn(">pH</text>", markup)
+        self.assertIn(">Cálcio</text>", markup)
+        self.assertLess(markup.index(">pH</text>"), markup.index(">Cálcio</text>"))
+        self.assertIn(">2</text>", markup)
+
     def test_scatter_keeps_points_inside_separate_crop_bands(self):
         result = pd.DataFrame([
             {"source_row": 2, "value": 5.0, "final_status": "atenção", "graph_crop": "L01", "point_id": "P1"},

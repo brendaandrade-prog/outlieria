@@ -1474,6 +1474,48 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
     st.markdown(f'<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px"><svg class="outlieria-svg" viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Gráfico de dispersão com valores nos eixos"><style>.point-tooltip{{opacity:0;pointer-events:none;transition:opacity .12s;isolation:isolate;z-index:100}}{hover_rules}</style>{grid}<line x1="{left}" x2="{left}" y1="{top}" y2="{height-bottom}" stroke="#aeb8ad"/><line x1="{left}" x2="{width-right}" y1="{height-bottom}" y2="{height-bottom}" stroke="#aeb8ad"/>{axis_labels}{"".join(circles)}<g class="outlieria-tooltips">{"".join(tooltips)}</g>{legend}</svg></div>', unsafe_allow_html=True)
 
 
+def render_confirmed_outlier_bars(result: pd.DataFrame) -> None:
+    """Exibe ranking lateral dos elementos com outliers confirmados em 2026."""
+    frame = result.copy()
+    if "final_status" not in frame.columns or "element" not in frame.columns:
+        return
+    if "year" in frame.columns:
+        frame = frame[frame["year"].astype(str) == CURRENT_YEAR]
+    frame = frame[frame["final_status"].astype(str) == "outlier confirmado"]
+    counts = frame["element"].astype(str).value_counts().sort_values(ascending=False)
+    width = 360
+    row_height = 30
+    height = max(150, 76 + row_height * max(len(counts), 1))
+    if counts.empty:
+        st.markdown(
+            '<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:16px;height:150px;box-sizing:border-box">'
+            '<div class="section-kicker">03 / ranking</div><h3 style="margin:5px 0 8px">Outliers por elemento</h3>'
+            '<p style="font-size:12px;color:#707b6b;margin:0">Nenhum outlier confirmado no recorte selecionado.</p></div>',
+            unsafe_allow_html=True,
+        )
+        return
+    max_count = int(counts.max())
+    rows = []
+    for index, (element, count) in enumerate(counts.items()):
+        y = 58 + index * row_height
+        label = html.escape(element_label(element))
+        bar_width = max(8, (int(count) / max_count) * 188)
+        rows.append(
+            f'<text x="12" y="{y + 4}" font-family="IBM Plex Mono,monospace" font-size="10" fill="#36514d">{label}</text>'
+            f'<rect x="116" y="{y - 7}" width="188" height="13" rx="6" fill="#edf1e5"/>'
+            f'<rect x="116" y="{y - 7}" width="{bar_width:.1f}" height="13" rx="6" fill="#c94b35"/>'
+            f'<text x="316" y="{y + 4}" text-anchor="end" font-family="IBM Plex Mono,monospace" font-size="10" font-weight="700" fill="#7d3428">{int(count)}</text>'
+        )
+    st.markdown(
+        f'<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:8px 8px 4px">'
+        f'<div class="section-kicker" style="padding:4px 4px 0">03 / ranking</div>'
+        f'<h3 style="margin:5px 4px 2px;font-size:17px">Outliers por elemento</h3>'
+        f'<p style="font-size:11px;color:#707b6b;margin:0 4px 6px">Confirmados · maior para menor</p>'
+        f'<svg viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Outliers confirmados por elemento">{"".join(rows)}</svg></div>',
+        unsafe_allow_html=True,
+    )
+
+
 def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | None = None, zoom: float = 1.0) -> None:
     """Renderiza um mapa navegável com satélite Esri, limite SHP e pontos."""
     visible_statuses = {"atenção", "outlier confirmado", "outlier estatístico", "anomalia temporal", "anomalia espacial", "outlier"}
@@ -1939,11 +1981,15 @@ def main():
             selected_chart_crop = st.selectbox("Lavoura", crop_options, key="vision_chart_crop", label_visibility="collapsed")
             if selected_chart_crop != "Todas":
                 chart = chart[chart.graph_crop.astype(str) == str(selected_chart_crop)].copy()
-            if not chart.empty:
-                y_domain = current_year_axis_domain(result, element, depth)
-                render_scatter(chart, y_domain=y_domain, element_name=element)
-                st.markdown("<div class='section-kicker' style='margin-top:18px'>02 / posição espacial</div><h3 style='margin-top:4px'>Onde estão os pontos selecionados</h3><p class='lead' style='font-size:12px'>Use a roda do mouse para aproximar ou afastar e arraste o mapa para navegar. A imagem de satélite Esri aparece ao fundo, com o limite do SHP e os pontos analíticos sobrepostos.</p>", unsafe_allow_html=True)
-                render_spatial_map(chart, polygons=selected_polygons)
+            scatter_col, ranking_col = st.columns([3, 1], gap="small")
+            with scatter_col:
+                if not chart.empty:
+                    y_domain = current_year_axis_domain(result, element, depth)
+                    render_scatter(chart, y_domain=y_domain, element_name=element)
+                    st.markdown("<div class='section-kicker' style='margin-top:18px'>02 / posição espacial</div><h3 style='margin-top:4px'>Onde estão os pontos selecionados</h3><p class='lead' style='font-size:12px'>Use a roda do mouse para aproximar ou afastar e arraste o mapa para navegar. A imagem de satélite Esri aparece ao fundo, com o limite do SHP e os pontos analíticos sobrepostos.</p>", unsafe_allow_html=True)
+                    render_spatial_map(chart, polygons=selected_polygons)
+            with ranking_col:
+                render_confirmed_outlier_bars(result)
         with c2:
             analysis_radius = float(current.get("radius_m", active_radius))
             st.markdown(f"<div class='source-card'><div class='section-kicker'>regra aplicada</div><h3>Último ano,<br><em>fazenda inteira.</em></h3><p>LOF e regressão usam a coordenada em toda a fazenda, ignorando limites entre lavouras e mantendo a separação por elemento e profundidade. Os ciclos são relacionados espacialmente, nunca pelo ID. O LOF exige pelo menos {MIN_LOF_NEIGHBORS} vizinhos e a regressão {MIN_REGRESSION_CYCLES} ciclos.</p><hr><b>{analysis_radius:g} m</b><br><span class='mono'>raio espacial ativo · coordenada como referência</span></div>", unsafe_allow_html=True)
