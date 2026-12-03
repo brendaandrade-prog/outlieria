@@ -1562,8 +1562,8 @@ def render_confirmed_outlier_bars(result: pd.DataFrame) -> None:
     max_count = int(counts.max())
     rows = []
     for index, (element, count) in enumerate(counts.items()):
-        # A primeira barra começa logo abaixo da descrição do ranking.
-        y = 38 + index * row_height
+        # A primeira barra fica imediatamente abaixo da descrição do ranking.
+        y = 24 + index * row_height
         label = html.escape(element_label(element))
         bar_width = max(8, (int(count) / max_count) * 188)
         bar_color = "#c94b35" if index == 0 else "#d8793e"
@@ -1577,7 +1577,7 @@ def render_confirmed_outlier_bars(result: pd.DataFrame) -> None:
         f'<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px">'
         f'<div class="section-kicker" style="padding:4px 4px 0">03 / ranking</div>'
         f'<h3 style="margin:5px 4px 2px;font-size:17px">Outliers por elemento</h3>'
-        f'<p style="font-size:11px;color:#707b6b;margin:0 4px 6px">Confirmados · maior para menor</p>'
+        f'<p style="font-size:11px;color:#707b6b;margin:0 4px 0">Confirmados · maior para menor</p>'
         f'<svg viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Outliers confirmados por elemento">{"".join(rows)}</svg></div>',
         unsafe_allow_html=True,
     )
