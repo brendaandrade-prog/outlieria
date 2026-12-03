@@ -1719,8 +1719,8 @@ def inject_style():
     .st-key-rule_stat { position:relative; min-height:82px; }
     .st-key-rule_stat [data-testid='stPopover'] { position:absolute !important; top:7px !important; right:7px !important; z-index:4; width:18px !important; height:18px !important; }
     .st-key-rule_stat [data-testid='stPopover'] > div { width:18px !important; min-width:18px !important; }
-    .st-key-rule_stat [data-testid='stPopover'] > button { min-width:18px !important; width:18px !important; height:18px !important; min-height:18px !important; padding:0 !important; border:0 !important; border-radius:50% !important; background:transparent !important; color:#7d8b7d !important; box-shadow:none !important; font-size:12px !important; line-height:18px !important; }
-    .st-key-rule_stat [data-testid='stPopover'] > button:hover { background:#e8f6c5 !important; color:#55701b !important; }
+    .st-key-rule_stat [data-testid='stPopover'] > button { display:flex !important; align-items:center !important; justify-content:center !important; min-width:18px !important; width:18px !important; height:18px !important; min-height:18px !important; padding:0 !important; border:1px solid #b8c0b5 !important; border-radius:50% !important; background:#fffdf7 !important; color:#7d8b7d !important; box-shadow:none !important; font-family:Arial,sans-serif !important; font-size:11px !important; font-weight:700 !important; line-height:18px !important; text-align:center !important; }
+    .st-key-rule_stat [data-testid='stPopover'] > button:hover { background:#e8f6c5 !important; border-color:#9caf4b !important; color:#55701b !important; }
     .cycle-rule-popover { min-width:270px; max-width:330px; color:#173638; }
     .cycle-rule-popover h4 { margin:5px 0 8px; font-size:15px; }
     .cycle-rule-popover p, .cycle-rule-popover li { color:#68766c; font-size:12px; line-height:1.35; }
@@ -2057,7 +2057,7 @@ def main():
         with stats_col3:
             with st.container(key="rule_stat"):
                 st.markdown(html_stat("regra", rule_context["label"], rule_context["summary"], "sand"), unsafe_allow_html=True)
-                with st.popover("ⓘ", help="Ver o resumo das regras do ciclo informado no upload"):
+                with st.popover("?", help="Ver o resumo das regras do ciclo informado no upload"):
                     st.markdown(rule_context["details"], unsafe_allow_html=True)
         with stats_col4:
             st.markdown(html_stat("outliers confirmados", outliers, "únicos exibidos", "orange"), unsafe_allow_html=True)
