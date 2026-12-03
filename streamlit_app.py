@@ -57,6 +57,7 @@ MAX_DISTANCE_M = DEFAULT_RADIUS_M  # compatibilidade com análises antigas; o c�
 LOF_THRESHOLD_PERCENTILE = 90.0
 ATTENTION_MARGIN = 0.0
 MIN_LOF_NEIGHBORS = 3
+TWO_CYCLE_SPATIAL_NEIGHBORS = 6
 MIN_REGRESSION_CYCLES = 3
 AUTH_USERNAME = "brenda"
 AUTH_PASSWORD_SHA256 = "28f1a40fbf66bd178682110e4842f5d05b83fa0dc6819e7fa3a3246e157cd983"
@@ -546,9 +547,18 @@ def apply_quartile_values_rule(result: pd.DataFrame, radius_m: float, multiplier
 
 
 def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, radius_m: float) -> pd.DataFrame:
-    """Compara os dois ciclos por elemento usando Δ, z robusto e Gi* local."""
+    """Compara os dois ciclos por elemento usando Δ, z robusto e vizinhança local.
+
+    O raio continua definindo a busca do ponto histórico correspondente. Para o
+    agrupamento espacial, usa-se uma matriz de vizinhos mais próximos, pois um
+    raio pequeno pode deixar cada ponto sem vizinhos e tornar o teste inconclusivo.
+    """
     frame = result.copy()
     frame["cycle_change_status"] = ""
+    frame["cycle_delta"] = np.nan
+    frame["cycle_robust_z"] = np.nan
+    frame["cycle_local_p"] = np.nan
+    frame["cycle_neighbor_count"] = 0
     if frame.empty or sample is None or sample.empty:
         return frame
     historical = sample[sample["year"].astype(str) != CURRENT_YEAR].copy()
@@ -577,7 +587,9 @@ def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, rad
         nearest = candidates.iloc[int(np.argmin(distances[distances <= float(radius_m)]))]
         current_value = pd.to_numeric(pd.Series([target.get("value")]), errors="coerce").iloc[0]
         if pd.notna(current_value):
-            delta_rows.append({"index": index, "element": element, "depth": str(target.get("depth", "")), "delta": float(current_value - nearest["value_numeric"]), "longitude": float(target["longitude"]), "latitude": float(target["latitude"])})
+            delta = float(current_value - nearest["value_numeric"])
+            frame.at[index, "cycle_delta"] = delta
+            delta_rows.append({"index": index, "element": element, "depth": str(target.get("depth", "")), "delta": delta, "longitude": float(target["longitude"]), "latitude": float(target["latitude"])})
     if not delta_rows:
         return frame
     deltas = pd.DataFrame(delta_rows)
@@ -587,9 +599,13 @@ def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, rad
         mad = float(np.median(np.abs(values - median)))
         scale = max(1.4826 * mad, float(np.std(values)), 1e-6)
         for row in group.itertuples(index=False):
-            local = group.copy()
-            distances = haversine_vector(row.longitude, row.latitude, local["longitude"].to_numpy(dtype=float), local["latitude"].to_numpy(dtype=float))
-            local = local.loc[distances <= float(radius_m)]
+            distances = haversine_vector(
+                row.longitude, row.latitude,
+                group["longitude"].to_numpy(dtype=float),
+                group["latitude"].to_numpy(dtype=float),
+            )
+            k = min(TWO_CYCLE_SPATIAL_NEIGHBORS, len(group))
+            local = group.iloc[np.argsort(distances)[:k]]
             local_values = local["delta"].to_numpy(dtype=float)
             if len(local_values) < 2:
                 continue
@@ -597,9 +613,12 @@ def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, rad
             simulated = np.array([rng.choice(values, len(local_values), replace=False).mean() for _ in range(999)])
             p_value = float(((simulated <= local_mean).sum() + 1) / 1000) if local_mean <= median else float(((simulated >= local_mean).sum() + 1) / 1000)
             z_score = float((row.delta - median) / scale)
+            frame.at[row.index, "cycle_robust_z"] = z_score
+            frame.at[row.index, "cycle_local_p"] = p_value
+            frame.at[row.index, "cycle_neighbor_count"] = int(len(local_values))
             significant_direction = (z_score <= -2 and local_mean <= median) or (z_score >= 2 and local_mean >= median)
             if significant_direction and p_value < 0.05:
-                frame.at[row.index, "cycle_change_status"] = f"Δ regional: {row.delta:g}; z={z_score:.2f}; Gi* p={p_value:.4f}; raio={float(radius_m):g} m"
+                frame.at[row.index, "cycle_change_status"] = f"Δ regional: {row.delta:g}; z={z_score:.2f}; Gi* p={p_value:.4f}; {len(local_values)} vizinhos mais próximos"
     return frame
 
 
