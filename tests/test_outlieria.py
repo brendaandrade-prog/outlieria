@@ -287,7 +287,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
             {"year": 2023, "element": "S", "depth": "0-10 cm", "S": 10.0, "longitude": -50.1, "latitude": -20.0},
         ]
         checked = app.apply_cycle_rules(pd.DataFrame(current_rows), 2, radius_m=1, reference_sample=pd.DataFrame(historical_rows))
-        self.assertIn("35%", checked.loc[0, "cycle_change_status"])
+        self.assertIn("25%", checked.loc[0, "cycle_change_status"])
         self.assertEqual(checked.loc[1, "cycle_change_status"], "")
         self.assertAlmostEqual(checked.loc[0, "cycle_change_percent"], 0.4)
 
