@@ -1716,9 +1716,11 @@ def inject_style():
     <style>
     .st-key-chart_filters [data-testid='stSelectbox'] { max-width:240px; }
     .st-key-chart_filters [data-testid='stHorizontalBlock'] { align-items:flex-start; }
-    .st-key-rule_stat { position:relative; min-height:86px; }
-    .st-key-rule_stat [data-testid='stPopover'] { position:absolute; top:8px; right:8px; z-index:4; }
-    .st-key-rule_stat [data-testid='stPopover'] > button { min-width:24px !important; width:24px !important; height:24px !important; min-height:24px !important; padding:0 !important; border:1px solid #b8c69c !important; border-radius:50% !important; background:#fffdf7 !important; color:#55701b !important; font-size:13px !important; line-height:1 !important; }
+    .st-key-rule_stat { position:relative; min-height:82px; }
+    .st-key-rule_stat [data-testid='stPopover'] { position:absolute !important; top:7px !important; right:7px !important; z-index:4; width:18px !important; height:18px !important; }
+    .st-key-rule_stat [data-testid='stPopover'] > div { width:18px !important; min-width:18px !important; }
+    .st-key-rule_stat [data-testid='stPopover'] > button { min-width:18px !important; width:18px !important; height:18px !important; min-height:18px !important; padding:0 !important; border:0 !important; border-radius:50% !important; background:transparent !important; color:#7d8b7d !important; box-shadow:none !important; font-size:12px !important; line-height:18px !important; }
+    .st-key-rule_stat [data-testid='stPopover'] > button:hover { background:#e8f6c5 !important; color:#55701b !important; }
     .cycle-rule-popover { min-width:270px; max-width:330px; color:#173638; }
     .cycle-rule-popover h4 { margin:5px 0 8px; font-size:15px; }
     .cycle-rule-popover p, .cycle-rule-popover li { color:#68766c; font-size:12px; line-height:1.35; }
