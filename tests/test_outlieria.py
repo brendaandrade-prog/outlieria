@@ -231,6 +231,23 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertIn("LOF", app.cycle_rule_mode(3)[1])
         self.assertIn("regressão", app.cycle_rule_mode(3)[1])
 
+    def test_cycle_rule_card_reflects_the_informed_cycle(self):
+        first_cycle = app.cycle_rule_card(1, 300)
+        third_cycle = app.cycle_rule_card(3, 450)
+        self.assertEqual(first_cycle["label"], "1º ciclo")
+        self.assertEqual(first_cycle["summary"], "pH/SMP + Ca/Mg + extremos")
+        self.assertIn("Ca/Mg", first_cycle["details"])
+        self.assertIn("±60%", first_cycle["details"])
+        self.assertNotIn("LOF espacial", first_cycle["details"])
+        self.assertEqual(third_cycle["label"], "3º ciclo")
+        self.assertEqual(third_cycle["summary"], "pH/SMP + LOF + regressão")
+        self.assertIn("mínimo de 3 vizinhos", third_cycle["details"])
+        self.assertIn("450 m", third_cycle["details"])
+
+    def test_analysis_cycle_current_reads_persisted_result_when_metadata_is_missing(self):
+        result = pd.DataFrame([{"cycle_current": 3}])
+        self.assertEqual(app.analysis_cycle_current({"result": result}), 3)
+
     def test_cycle_one_applies_ca_mg_and_extreme_rules(self):
         result = pd.DataFrame([
             {"sample_index": 1, "element": "CA", "value": 4.0},

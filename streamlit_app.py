@@ -428,6 +428,63 @@ def cycle_rule_mode(cycle_current: int) -> tuple[str, list[str]]:
     return "a partir de 3 ciclos", ["pH/SMP", "LOF", "regressão"]
 
 
+def analysis_cycle_current(analysis: dict[str, object]) -> int:
+    """Obtém o ciclo informado no upload, inclusive em análises persistidas."""
+    candidate = analysis.get("cycle_current")
+    if candidate is None:
+        result = analysis.get("result")
+        if isinstance(result, pd.DataFrame) and "cycle_current" in result.columns:
+            values = pd.to_numeric(result["cycle_current"], errors="coerce").dropna()
+            if not values.empty:
+                candidate = values.iloc[0]
+    try:
+        return max(1, int(candidate))
+    except (TypeError, ValueError):
+        return 1
+
+
+def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
+    """Monta o texto curto e o detalhe da regra do ciclo salvo com a análise."""
+    cycle_current = max(1, int(cycle_current))
+    mode, sequence = cycle_rule_mode(cycle_current)
+    cycle_label = f"{cycle_current}º ciclo" if cycle_current > 1 else "1º ciclo"
+    sequence_label = " + ".join(sequence)
+    if cycle_current <= 2:
+        detail = (
+            f"<div class='cycle-rule-popover'><div class='section-kicker'>regras do ciclo informado</div>"
+            f"<h4>{cycle_label} · {mode}</h4>"
+            f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg e extremos.</p>"
+            f"<ul><li><strong>pH/SMP:</strong> validação química de pH acima do SMP.</li>"
+            f"<li><strong>Ca/Mg:</strong> sinaliza Ca ≤ Mg no mesmo ponto.</li>"
+            f"<li><strong>Extremos:</strong> valor fora de ±60% da média do elemento.</li></ul>"
+            f"<p class='mono'>LOF e regressão ficam reservados para a partir do 3º ciclo · raio configurado: {float(radius_m):g} m.</p></div>"
+        )
+    else:
+        detail = (
+            f"<div class='cycle-rule-popover'><div class='section-kicker'>regras do ciclo informado</div>"
+            f"<h4>{cycle_label} · {mode}</h4>"
+            f"<p><strong>Ativas:</strong> pH/SMP, LOF espacial e regressão temporal espacial.</p>"
+            f"<ul><li><strong>LOF:</strong> mínimo de {MIN_LOF_NEIGHBORS} vizinhos, por elemento e profundidade.</li>"
+            f"<li><strong>Regressão:</strong> mínimo de {MIN_REGRESSION_CYCLES} ciclos relacionados pela coordenada.</li>"
+            f"<li><strong>pH/SMP:</strong> validação química de pH acima do SMP.</li></ul>"
+            f"<p class='mono'>Raio espacial configurado: {float(radius_m):g} m · sequência: {sequence_label}.</p></div>"
+        )
+    return {
+        "label": cycle_label,
+        "summary": sequence_label,
+        "details": detail,
+    }
+
+
+def cycle_rule_context(analyses: list[dict[str, object]], result: pd.DataFrame, fallback_radius: float) -> dict[str, str]:
+    """Retorna o resumo da análise selecionada, sem usar uma regra fixa na UI."""
+    source = analyses[-1] if analyses else {"result": result, "radius_m": fallback_radius}
+    return cycle_rule_card(
+        analysis_cycle_current(source),
+        float(source.get("radius_m") or fallback_radius),
+    )
+
+
 def apply_ca_mg_rule(result: pd.DataFrame) -> pd.DataFrame:
     """Sinaliza o resultado de Ca quando Ca não é maior que Mg no mesmo ponto."""
     frame = result.copy()
@@ -1181,6 +1238,8 @@ def build_persisted_analysis(payload: dict[str, object]) -> dict[str, object]:
     polygons = [PolygonRecord(None, area_ha)] if area_ha else []
     name = str(payload.get("name") or f"{farm_name}_{CURRENT_YEAR}.xlsx")
     shp_name = str(payload.get("shp_name") or f"{farm_name}_limite.shp")
+    cycle_current = analysis_cycle_current({"cycle_current": payload.get("cycle_current"), "result": result})
+    cycle_mode, cycle_sequence = cycle_rule_mode(cycle_current)
     return {
         "analysis_id": payload.get("analysis_id"),
         "source_hash": payload.get("source_hash", ""),
@@ -1192,6 +1251,9 @@ def build_persisted_analysis(payload: dict[str, object]) -> dict[str, object]:
         "original": b"",
         "shp_bytes": b"",
         "radius_m": float(payload.get("radius_m") or MAX_DISTANCE_M),
+        "cycle_current": cycle_current,
+        "cycle_rule_mode": str(payload.get("cycle_rule_mode") or cycle_mode),
+        "cycle_rule_sequence": payload.get("cycle_rule_sequence") or cycle_sequence,
         "result": result,
         "evidence": select_evidence(result),
         "attention": result[result.final_status == "atenção"].copy() if "final_status" in result.columns else result.iloc[0:0].copy(),
@@ -1365,11 +1427,11 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
     points = result[result.get("final_status", pd.Series(index=result.index, dtype=object)).isin(visible_statuses)].dropna(subset=["source_row", "value"]).copy()
     if points.empty:
         return
-    width, height = 1100, 280
+    width, height = 1100, 250
     # Reserva uma coluna própria para a legenda, sem sobreposição com o gráfico.
     # Reserva espaço suficiente para os nomes das lavouras e para o título do
     # eixo X, especialmente quando os nomes são inclinados por haver muitos campos.
-    left, right, top, bottom = 145, 16, 18, 96
+    left, right, top, bottom = 145, 16, 18, 78
     # O eixo X é organizado em blocos por lavoura, preservando a ordem em que
     # as lavouras aparecem na planilha e delimitando visualmente cada região.
     if "graph_crop" in points.columns:
@@ -1398,7 +1460,7 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
         cursor = end_x
     points = pd.concat(ordered_parts, ignore_index=True) if ordered_parts else points.reset_index(drop=True)
     many_crops = len(crop_regions) > 6
-    height = 360 if many_crops else 280
+    height = 320 if many_crops else 250
     x_values = np.array(crop_x_values, dtype=float)
     y_values = pd.to_numeric(points["value"], errors="coerce").to_numpy(dtype=float)
     raw_x_min, raw_x_max = float(np.nanmin(x_values)), float(np.nanmax(x_values))
@@ -1648,6 +1710,20 @@ def inject_style():
     .source-card { background:#fffdf8; border:1px solid var(--line); border-radius:13px; padding:13px; margin:7px 0; }
     .source-card h3{margin:0 0 5px}.source-card p{color:#7c8179;font-size:12px}.source-count{color:#849069;font:600 10px 'IBM Plex Mono',monospace;text-transform:uppercase}
     [data-testid='stAppViewContainer'] .main .block-container { max-width:1180px; padding-top:1rem; padding-bottom:1.5rem; } [data-testid='stButton'] button, [data-testid='stDownloadButton'] button { min-height:32px !important; padding:6px 10px !important; border-radius:7px !important; font-size:11px !important; font-weight:600 !important; } [data-testid='stFileUploader'] section { padding:2px 5px !important; min-height:46px !important; height:46px !important; border-radius:7px !important; } [data-testid='stFileUploader'] section > div { min-height:40px !important; padding:0 !important; } [data-testid='stFileUploader'] button { padding:3px 7px !important; font-size:10px !important; } [data-testid='stFileUploader'] small { font-size:9px !important; } [data-testid='stFileUploader'] label { font-size:10px !important; } [data-testid='stFileUploaderDropzoneInstructions'] { font-size:9px !important; line-height:1.1 !important; white-space:nowrap !important; overflow:hidden !important; text-overflow:ellipsis !important; } [data-testid='stNumberInput'] > div { min-height:46px !important; height:46px !important; } [data-testid='stNumberInput'] input { height:40px !important; } [data-testid='stSelectbox'] > div > div { min-height:32px !important; height:32px !important; border-radius:7px !important; background:#fffdf8 !important; border-color:var(--line) !important; } [data-testid='stSelectbox'] label, .stRadio label { font-size:10px !important; } [data-testid='stVerticalBlock'] { gap:0.45rem; } @media (max-width:900px){.rule-grid,.stats{grid-template-columns:repeat(2,1fr)} h1{font-size:34px!important}} @media (max-width:600px){.rule-grid,.stats{grid-template-columns:1fr}}
+    </style>
+    """, unsafe_allow_html=True)
+    st.markdown("""
+    <style>
+    .st-key-chart_filters [data-testid='stSelectbox'] { max-width:240px; }
+    .st-key-chart_filters [data-testid='stHorizontalBlock'] { align-items:flex-start; }
+    .st-key-rule_stat { position:relative; min-height:86px; }
+    .st-key-rule_stat [data-testid='stPopover'] { position:absolute; top:8px; right:8px; z-index:4; }
+    .st-key-rule_stat [data-testid='stPopover'] > button { min-width:24px !important; width:24px !important; height:24px !important; min-height:24px !important; padding:0 !important; border:1px solid #b8c69c !important; border-radius:50% !important; background:#fffdf7 !important; color:#55701b !important; font-size:13px !important; line-height:1 !important; }
+    .cycle-rule-popover { min-width:270px; max-width:330px; color:#173638; }
+    .cycle-rule-popover h4 { margin:5px 0 8px; font-size:15px; }
+    .cycle-rule-popover p, .cycle-rule-popover li { color:#68766c; font-size:12px; line-height:1.35; }
+    .cycle-rule-popover ul { margin:8px 0; padding-left:18px; }
+    .cycle-rule-popover .mono { color:#7d8b7d; font-size:10px; }
     </style>
     """, unsafe_allow_html=True)
 
@@ -1970,16 +2046,34 @@ def main():
             if str(analysis.get("client_name", "")) == selected_client and str(analysis.get("farm_name", "")) == selected_farm:
                 selected_polygons.extend(analysis.get("polygons") or [])
         st.markdown(f"<div class='rule-panel'><div class='rule-title'><span>Outliers confirmados do último ano</span><span class='badge'>● 2026</span></div><div class='rule-grid'><div class='rule-item'><span class='rule-num'>01</span><strong>LOF espacial</strong><p>Compara a densidade local dos vizinhos da mesma lavoura, elemento e profundidade.</p></div><div class='rule-item'><span class='rule-num'>02</span><strong>Regressão espacial</strong><p>Reconstrói a tendência da coordenada com os pontos mais próximos de cada ciclo, sem usar o ID.</p></div><div class='rule-item'><span class='rule-num'>03</span><strong>Vizinhança</strong><p>O raio informado seleciona os vizinhos e o LOF exige pelo menos 3.</p></div><div class='rule-item'><span class='rule-num'>04</span><strong>Exibição</strong><p>Qualquer diferença temporal espacial detectada gera outlier; o LOF também pode gerar o sinal.</p></div></div></div>", unsafe_allow_html=True)
-        st.markdown(f"<div class='stats'>{html_stat('pontos 2026', points, 'pontos com coordenadas', 'blue')}{html_stat('lavouras', crops, 'nomes relacionados ao limite', 'lime')}{html_stat('regra', 'LOF + regressão', 'confirmação simultânea', 'sand')}{html_stat('outliers confirmados', outliers, 'únicos exibidos', 'orange')}</div>", unsafe_allow_html=True)
+        rule_context = cycle_rule_context(matching_analyses, result, active_radius)
+        stats_col1, stats_col2, stats_col3, stats_col4 = st.columns(4, gap="small")
+        with stats_col1:
+            st.markdown(html_stat("pontos 2026", points, "pontos com coordenadas", "blue"), unsafe_allow_html=True)
+        with stats_col2:
+            st.markdown(html_stat("lavouras", crops, "nomes relacionados ao limite", "lime"), unsafe_allow_html=True)
+        with stats_col3:
+            with st.container(key="rule_stat"):
+                st.markdown(html_stat("regra", rule_context["label"], rule_context["summary"], "sand"), unsafe_allow_html=True)
+                with st.popover("ⓘ", help="Ver o resumo das regras do ciclo informado no upload"):
+                    st.markdown(rule_context["details"], unsafe_allow_html=True)
+        with stats_col4:
+            st.markdown(html_stat("outliers confirmados", outliers, "únicos exibidos", "orange"), unsafe_allow_html=True)
         st.markdown("<div class='section-head'><div><div class='section-kicker'>01 / distribuição</div><h2>Leitura dos elementos em 2026</h2></div></div>", unsafe_allow_html=True)
         # Mantém a sequência original da planilha; o catálogo global é apenas fallback.
         element_options = ordered_unique(result.element) or element_order or ["Sem dados"]
         depth_options = ordered_unique(result.depth) or ["Sem dados"]
-        element = st.selectbox("Elemento", element_options, format_func=element_label, label_visibility="collapsed")
-        depth = st.selectbox("Profundidade", depth_options, label_visibility="collapsed")
+        with st.container(key="chart_filters"):
+            element_col, depth_col, crop_col, _ = st.columns([1, 1, 1, 2.4], gap="small")
+            with element_col:
+                element = st.selectbox("Elemento", element_options, format_func=element_label, label_visibility="collapsed")
+            with depth_col:
+                depth = st.selectbox("Profundidade", depth_options, label_visibility="collapsed")
+            crop_source = result[(result.element == element) & (result.depth == depth)]
+            crop_options = ["Todas"] + ordered_unique(crop_source.get("graph_crop", pd.Series(dtype=object)))
+            with crop_col:
+                selected_chart_crop = st.selectbox("Lavoura", crop_options, key="vision_chart_crop", label_visibility="collapsed")
         chart = result[(result.element == element) & (result.depth == depth)].copy()
-        crop_options = ["Todas"] + ordered_unique(chart.get("graph_crop", pd.Series(dtype=object)))
-        selected_chart_crop = st.selectbox("Lavoura", crop_options, key="vision_chart_crop", label_visibility="collapsed")
         if selected_chart_crop != "Todas":
             chart = chart[chart.graph_crop.astype(str) == str(selected_chart_crop)].copy()
         c1, c2 = st.columns([3,1])
@@ -1989,8 +2083,6 @@ def main():
                 render_scatter(chart, y_domain=y_domain, element_name=element)
                 st.markdown("<div class='section-kicker' style='margin-top:18px'>02 / posição espacial</div><h3 style='margin-top:4px'>Onde estão os pontos selecionados</h3><p class='lead' style='font-size:12px'>Use a roda do mouse para aproximar ou afastar e arraste o mapa para navegar. A imagem de satélite Esri aparece ao fundo, com o limite do SHP e os pontos analíticos sobrepostos.</p>", unsafe_allow_html=True)
                 render_spatial_map(chart, polygons=selected_polygons)
-            analysis_radius = float(current.get("radius_m", active_radius))
-            st.markdown(f"<div class='source-card' style='margin-top:18px'><div class='section-kicker'>regra aplicada</div><h3>Último ano,<br><em>fazenda inteira.</em></h3><p>LOF e regressão usam a coordenada em toda a fazenda, ignorando limites entre lavouras e mantendo a separação por elemento e profundidade. Os ciclos são relacionados espacialmente, nunca pelo ID. O LOF exige pelo menos {MIN_LOF_NEIGHBORS} vizinhos e a regressão {MIN_REGRESSION_CYCLES} ciclos.</p><hr><b>{analysis_radius:g} m</b><br><span class='mono'>raio espacial ativo · coordenada como referência</span></div>", unsafe_allow_html=True)
         with c2:
             render_confirmed_outlier_bars(result)
         st.markdown("<div class='section-head'><div><div class='section-kicker'>02 / inspeção</div><h2>Pontos da planilha 2026</h2></div></div>", unsafe_allow_html=True)
