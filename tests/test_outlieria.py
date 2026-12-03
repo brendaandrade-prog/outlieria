@@ -100,6 +100,16 @@ class OutlieriaSpatialTests(unittest.TestCase):
         ])
         self.assertEqual(app.count_outlier_results(frame), 2)
 
+    def test_ranked_outlier_count_matches_all_outlier_statuses(self):
+        frame = pd.DataFrame([
+            {"year": "2026", "final_status": "outlier confirmado"},
+            {"year": "2026", "final_status": "outlier estatístico"},
+            {"year": "2026", "final_status": "outlier"},
+            {"year": "2026", "final_status": "atenção"},
+            {"year": "2025", "final_status": "outlier confirmado"},
+        ])
+        self.assertEqual(app.count_ranked_outliers(frame), 3)
+
     def test_table_alerts_includes_attention_and_all_outlier_statuses(self):
         frame = pd.DataFrame([
             {"final_status": "atenção"},

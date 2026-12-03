@@ -1297,6 +1297,17 @@ def count_outlier_results(frame: pd.DataFrame, year: str = CURRENT_YEAR) -> int:
     return int(filtered["final_status"].astype(str).eq("outlier confirmado").sum())
 
 
+def count_ranked_outliers(frame: pd.DataFrame, year: str = CURRENT_YEAR) -> int:
+    """Conta a mesma população de outliers exibida no ranking por elemento."""
+    if frame is None or frame.empty or "final_status" not in frame.columns:
+        return 0
+    filtered = frame
+    if "year" in filtered.columns:
+        filtered = filtered[filtered["year"].astype(str) == str(year)]
+    ranked_statuses = {"outlier confirmado", "outlier estatístico", "outlier"}
+    return int(filtered["final_status"].astype(str).isin(ranked_statuses).sum())
+
+
 def build_vision_snapshot(analyses: list[dict[str, object]]) -> pd.DataFrame | None:
     frames = [analysis["result"] for analysis in analyses if isinstance(analysis.get("result"), pd.DataFrame) and not analysis["result"].empty]
     return pd.concat(frames, ignore_index=True).copy() if frames else None
@@ -1547,8 +1558,8 @@ def render_confirmed_outlier_bars(result: pd.DataFrame) -> None:
     # O ranking deve incluir todas as detecções exibidas como "outlier", não
     # somente as confirmações simultâneas de LOF e regressão. Anomalias,
     # atenção e registros normais permanecem fora desta contagem.
-    outlier_statuses = {"outlier confirmado", "outlier estatístico", "outlier"}
-    frame = frame[frame["final_status"].astype(str).isin(outlier_statuses)]
+    ranked_statuses = {"outlier confirmado", "outlier estatístico", "outlier"}
+    frame = frame[frame["final_status"].astype(str).isin(ranked_statuses)]
     counts = frame["element"].astype(str).value_counts().sort_values(ascending=False)
     width = 360
     row_height = 25
@@ -2042,12 +2053,10 @@ def main():
             if int(analysis.get("point_count") or 0) > 0
         )
         points = persisted_point_total or count_distinct_points(result)
-        outliers = sum(
-            int(analysis.get("outlier_count") or count_outlier_results(analysis.get("result"), CURRENT_YEAR))
-            for analysis in matching_analyses
-        )
-        if not matching_analyses:
-            outliers = count_outlier_results(result)
+        # O card e o ranking devem usar a mesma base detalhada do recorte
+        # atual. Não somar o metadado persistido de várias análises, pois ele
+        # pode representar uploads antigos/duplicados da mesma fazenda.
+        outliers = count_ranked_outliers(result, CURRENT_YEAR)
         crops = result.crop.nunique()
         selected_polygons = []
         for analysis in st.session_state.analyses:
@@ -2066,7 +2075,7 @@ def main():
                 with st.popover("?", help="Ver o resumo das regras do ciclo informado no upload"):
                     st.markdown(rule_context["details"], unsafe_allow_html=True)
         with stats_col4:
-            st.markdown(html_stat("outliers confirmados", outliers, "únicos exibidos", "orange"), unsafe_allow_html=True)
+            st.markdown(html_stat("outliers", outliers, "todos os elementos", "orange"), unsafe_allow_html=True)
         st.markdown("<div class='section-head'><div><div class='section-kicker'>01 / distribuição</div><h2>Leitura dos elementos em 2026</h2></div></div>", unsafe_allow_html=True)
         # Mantém a sequência original da planilha; o catálogo global é apenas fallback.
         element_options = ordered_unique(result.element) or element_order or ["Sem dados"]
