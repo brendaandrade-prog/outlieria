@@ -359,7 +359,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
     def test_confirmed_outlier_bars_rank_elements(self):
         result = pd.DataFrame([
             {"year": "2026", "element": "PH", "final_status": "outlier confirmado"},
-            {"year": "2026", "element": "PH", "final_status": "outlier confirmado"},
+            {"year": "2026", "element": "PH", "final_status": "outlier estatístico"},
             {"year": "2026", "element": "CA", "final_status": "outlier confirmado"},
             {"year": "2026", "element": "MG", "final_status": "atenção"},
         ])

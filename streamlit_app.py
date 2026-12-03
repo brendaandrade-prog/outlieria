@@ -1538,13 +1538,17 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
 
 
 def render_confirmed_outlier_bars(result: pd.DataFrame) -> None:
-    """Exibe ranking lateral dos elementos com outliers confirmados em 2026."""
+    """Exibe ranking lateral de todos os resultados classificados como outlier."""
     frame = result.copy()
     if "final_status" not in frame.columns or "element" not in frame.columns:
         return
     if "year" in frame.columns:
         frame = frame[frame["year"].astype(str) == CURRENT_YEAR]
-    frame = frame[frame["final_status"].astype(str) == "outlier confirmado"]
+    # O ranking deve incluir todas as detecções exibidas como "outlier", não
+    # somente as confirmações simultâneas de LOF e regressão. Anomalias,
+    # atenção e registros normais permanecem fora desta contagem.
+    outlier_statuses = {"outlier confirmado", "outlier estatístico", "outlier"}
+    frame = frame[frame["final_status"].astype(str).isin(outlier_statuses)]
     counts = frame["element"].astype(str).value_counts().sort_values(ascending=False)
     width = 360
     row_height = 25
