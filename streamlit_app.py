@@ -57,7 +57,7 @@ MAX_DISTANCE_M = DEFAULT_RADIUS_M  # compatibilidade com análises antigas; o c�
 LOF_THRESHOLD_PERCENTILE = 90.0
 ATTENTION_MARGIN = 0.0
 MIN_LOF_NEIGHBORS = 3
-TWO_CYCLE_SPATIAL_NEIGHBORS = 6
+TWO_CYCLE_CHANGE_THRESHOLD = 0.35
 MIN_REGRESSION_CYCLES = 3
 AUTH_USERNAME = "brenda"
 AUTH_PASSWORD_SHA256 = "28f1a40fbf66bd178682110e4842f5d05b83fa0dc6819e7fa3a3246e157cd983"
@@ -547,18 +547,18 @@ def apply_quartile_values_rule(result: pd.DataFrame, radius_m: float, multiplier
 
 
 def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, radius_m: float) -> pd.DataFrame:
-    """Compara os dois ciclos por elemento usando Δ, z robusto e vizinhança local.
+    """Compara o mesmo ponto entre os dois ciclos e sinaliza mudanças acima de 35%.
 
-    O raio continua definindo a busca do ponto histórico correspondente. Para o
-    agrupamento espacial, usa-se uma matriz de vizinhos mais próximos, pois um
-    raio pequeno pode deixar cada ponto sem vizinhos e tornar o teste inconclusivo.
+    ``radius_m`` permanece na assinatura por compatibilidade com a pipeline, mas
+    não participa desta regra. O pareamento é feito pela mesma coordenada,
+    elemento e profundidade; a chave de coordenadas arredondada evita que uma
+    diferença residual de casas decimais impeça o pareamento do mesmo ponto.
     """
     frame = result.copy()
     frame["cycle_change_status"] = ""
     frame["cycle_delta"] = np.nan
-    frame["cycle_robust_z"] = np.nan
-    frame["cycle_local_p"] = np.nan
-    frame["cycle_neighbor_count"] = 0
+    frame["cycle_change_percent"] = np.nan
+    frame["cycle_reference_value"] = np.nan
     if frame.empty or sample is None or sample.empty:
         return frame
     historical = sample[sample["year"].astype(str) != CURRENT_YEAR].copy()
@@ -566,59 +566,34 @@ def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, rad
         return frame
     previous_year = historical["year"].astype(int).max()
     historical = historical[historical["year"].astype(int) == previous_year].copy()
-    rng = np.random.default_rng(42)
-    delta_rows = []
     for index, target in frame.iterrows():
         element = str(target.get("element", ""))
         if element not in historical.columns or pd.isna(target.get("longitude")) or pd.isna(target.get("latitude")):
             continue
-        candidates = historical[historical["depth"].astype(str) == str(target.get("depth", ""))].copy()
+        target_lon = float(target["longitude"])
+        target_lat = float(target["latitude"])
+        historical_longitude = pd.to_numeric(historical["longitude"], errors="coerce").round(7)
+        historical_latitude = pd.to_numeric(historical["latitude"], errors="coerce").round(7)
+        candidates = historical[
+            (historical["depth"].astype(str) == str(target.get("depth", "")))
+            & (historical_longitude == round(target_lon, 7))
+            & (historical_latitude == round(target_lat, 7))
+        ].copy()
         candidates["value_numeric"] = pd.to_numeric(candidates[element], errors="coerce")
         candidates = candidates.dropna(subset=["value_numeric", "longitude", "latitude"])
         if candidates.empty:
             continue
-        distances = haversine_vector(
-            float(target["longitude"]), float(target["latitude"]),
-            candidates["longitude"].to_numpy(dtype=float), candidates["latitude"].to_numpy(dtype=float),
-        )
-        candidates = candidates.loc[distances <= float(radius_m)].copy()
-        if candidates.empty:
-            continue
-        nearest = candidates.iloc[int(np.argmin(distances[distances <= float(radius_m)]))]
+        previous_value = float(candidates.iloc[0]["value_numeric"])
         current_value = pd.to_numeric(pd.Series([target.get("value")]), errors="coerce").iloc[0]
-        if pd.notna(current_value):
-            delta = float(current_value - nearest["value_numeric"])
-            frame.at[index, "cycle_delta"] = delta
-            delta_rows.append({"index": index, "element": element, "depth": str(target.get("depth", "")), "delta": delta, "longitude": float(target["longitude"]), "latitude": float(target["latitude"])})
-    if not delta_rows:
-        return frame
-    deltas = pd.DataFrame(delta_rows)
-    for (element, depth), group in deltas.groupby(["element", "depth"]):
-        values = group["delta"].to_numpy(dtype=float)
-        median = float(np.median(values))
-        mad = float(np.median(np.abs(values - median)))
-        scale = max(1.4826 * mad, float(np.std(values)), 1e-6)
-        for row in group.itertuples(index=False):
-            distances = haversine_vector(
-                row.longitude, row.latitude,
-                group["longitude"].to_numpy(dtype=float),
-                group["latitude"].to_numpy(dtype=float),
-            )
-            k = min(TWO_CYCLE_SPATIAL_NEIGHBORS, len(group))
-            local = group.iloc[np.argsort(distances)[:k]]
-            local_values = local["delta"].to_numpy(dtype=float)
-            if len(local_values) < 2:
-                continue
-            local_mean = float(local_values.mean())
-            simulated = np.array([rng.choice(values, len(local_values), replace=False).mean() for _ in range(999)])
-            p_value = float(((simulated <= local_mean).sum() + 1) / 1000) if local_mean <= median else float(((simulated >= local_mean).sum() + 1) / 1000)
-            z_score = float((row.delta - median) / scale)
-            frame.at[row.index, "cycle_robust_z"] = z_score
-            frame.at[row.index, "cycle_local_p"] = p_value
-            frame.at[row.index, "cycle_neighbor_count"] = int(len(local_values))
-            significant_direction = (z_score <= -2 and local_mean <= median) or (z_score >= 2 and local_mean >= median)
-            if significant_direction and p_value < 0.05:
-                frame.at[row.index, "cycle_change_status"] = f"Δ regional: {row.delta:g}; z={z_score:.2f}; Gi* p={p_value:.4f}; {len(local_values)} vizinhos mais próximos"
+        if pd.isna(current_value):
+            continue
+        delta = float(current_value - previous_value)
+        change_percent = np.inf if previous_value == 0 and delta != 0 else (0.0 if previous_value == 0 else abs(delta) / abs(previous_value))
+        frame.at[index, "cycle_delta"] = delta
+        frame.at[index, "cycle_change_percent"] = change_percent
+        frame.at[index, "cycle_reference_value"] = previous_value
+        if change_percent > TWO_CYCLE_CHANGE_THRESHOLD:
+            frame.at[index, "cycle_change_status"] = f"diferença ponto a ponto: {change_percent * 100:g}% (limite: 35%)"
     return frame
 
 
