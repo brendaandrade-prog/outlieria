@@ -422,9 +422,9 @@ def classify(sample: pd.DataFrame, elements: list[str], radius_m: float = MAX_DI
 def cycle_rule_mode(cycle_current: int) -> tuple[str, list[str]]:
     """Define a faixa e a sequência de regras a partir do ciclo informado."""
     if cycle_current <= 1:
-        return "1 ciclo", ["pH/SMP", "Ca/Mg", "extremos"]
+        return "1 ciclo", ["pH/SMP", "Ca/Mg", "quartis regionais"]
     if cycle_current == 2:
-        return "até 2 ciclos", ["pH/SMP", "Ca/Mg", "extremos"]
+        return "até 2 ciclos", ["pH/SMP", "Ca/Mg", "quartis regionais"]
     return "a partir de 3 ciclos", ["pH/SMP", "LOF", "regressão"]
 
 
@@ -453,10 +453,10 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
         detail = (
             f"<div class='cycle-rule-popover'><div class='section-kicker'>regras do ciclo informado</div>"
             f"<h4>{cycle_label} · {mode}</h4>"
-            f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg e extremos.</p>"
+            f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg e quartis regionais.</p>"
             f"<ul><li><strong>pH/SMP:</strong> validação química de pH acima do SMP.</li>"
             f"<li><strong>Ca/Mg:</strong> sinaliza Ca ≤ Mg no mesmo ponto.</li>"
-            f"<li><strong>Extremos:</strong> valor fora de ±60% da média do elemento.</li></ul>"
+            f"<li><strong>Quartis:</strong> valor fora de Q1 − 1,5×IQR ou Q3 + 1,5×IQR na região do raio.</li></ul>"
             f"<p class='mono'>LOF e regressão ficam reservados para a partir do 3º ciclo · raio configurado: {float(radius_m):g} m.</p></div>"
         )
     else:
@@ -502,25 +502,41 @@ def apply_ca_mg_rule(result: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def apply_extreme_values_rule(result: pd.DataFrame, threshold: float = 0.60) -> pd.DataFrame:
-    """Aponta valores 60% acima ou abaixo da média do elemento no ciclo atual."""
+def apply_quartile_values_rule(result: pd.DataFrame, radius_m: float, multiplier: float = 1.5) -> pd.DataFrame:
+    """Aponta outliers pelo IQR dos vizinhos do mesmo elemento/profundidade."""
     frame = result.copy()
     frame["extreme_status"] = ""
     if frame.empty or "element" not in frame.columns:
         return frame
-    for element, indexes in frame.groupby("element").groups.items():
-        values = pd.to_numeric(frame.loc[indexes, "value"], errors="coerce")
-        mean = values.mean()
-        if pd.isna(mean) or mean == 0:
+    if "depth" not in frame.columns:
+        frame["depth"] = ""
+    for index, target in frame.iterrows():
+        candidates = frame[
+            (frame["element"].astype(str) == str(target.get("element", "")))
+            & (frame["depth"].astype(str) == str(target.get("depth", "")))
+        ].copy()
+        if {"longitude", "latitude"}.issubset(candidates.columns) and pd.notna(target.get("longitude")) and pd.notna(target.get("latitude")):
+            distances = haversine_vector(
+                float(target["longitude"]), float(target["latitude"]),
+                candidates["longitude"].to_numpy(dtype=float), candidates["latitude"].to_numpy(dtype=float),
+            )
+            candidates = candidates.loc[distances <= float(radius_m)]
+        values = pd.to_numeric(candidates.get("value", pd.Series(dtype=float)), errors="coerce").dropna()
+        if len(values) < 4:
             continue
-        low, high = mean * (1 - threshold), mean * (1 + threshold)
-        mask = values.notna() & ((values < low) | (values > high))
-        frame.loc[values.index[mask], "extreme_status"] = f"extremo: fora de ±{threshold:.0%} da média ({mean:g})"
+        q1, q3 = float(values.quantile(0.25)), float(values.quantile(0.75))
+        iqr = q3 - q1
+        value = pd.to_numeric(pd.Series([target.get("value")]), errors="coerce").iloc[0]
+        if pd.isna(value):
+            continue
+        low, high = q1 - multiplier * iqr, q3 + multiplier * iqr
+        if value < low or value > high:
+            frame.at[index, "extreme_status"] = f"quartil: fora de [{low:g}, {high:g}] na região de {float(radius_m):g} m"
     return frame
 
 
-def apply_cycle_rules(result: pd.DataFrame, cycle_current: int) -> pd.DataFrame:
-    """Aplica as regras Ca/Mg e extremos apenas nos ciclos 1 e 2."""
+def apply_cycle_rules(result: pd.DataFrame, cycle_current: int, radius_m: float = MAX_DISTANCE_M) -> pd.DataFrame:
+    """Aplica Ca/Mg e quartis regionais apenas nos ciclos 1 e 2."""
     frame = result.copy()
     mode, _ = cycle_rule_mode(cycle_current)
     frame["cycle_current"] = int(cycle_current)
@@ -528,7 +544,7 @@ def apply_cycle_rules(result: pd.DataFrame, cycle_current: int) -> pd.DataFrame:
     frame["rule_status"] = ""
     if cycle_current <= 2:
         frame = apply_ca_mg_rule(frame)
-        frame = apply_extreme_values_rule(frame)
+        frame = apply_quartile_values_rule(frame, radius_m)
         ca_alert = frame["ca_mg_status"].astype(str).ne("")
         extreme_alert = frame["extreme_status"].astype(str).ne("")
         ph_smp_alert = frame.get("ph_smp_status", pd.Series("", index=frame.index)).astype(str).eq("anomalia: pH > SMP")
@@ -1187,7 +1203,7 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
     result["reg_rule"] = result["reg_rule"].fillna(f"Regressão não calculada; mínimo={MIN_REGRESSION_CYCLES} ciclos; raio={radius_m:g} m")
     result["final_status"] = result.apply(combine_detection, axis=1)
     result = apply_ph_smp_validation(result)
-    result = apply_cycle_rules(result, cycle_current)
+    result = apply_cycle_rules(result, cycle_current, radius_m)
     result["final_status"] = result.apply(combine_detection, axis=1)
     result["display_status"] = result.apply(display_classification, axis=1)
     client_name = shp_producer or (str(result.client.dropna().iloc[0]) if not result.empty and result.client.notna().any() else "Sem cliente")
