@@ -57,7 +57,7 @@ MAX_DISTANCE_M = DEFAULT_RADIUS_M  # compatibilidade com análises antigas; o c�
 LOF_THRESHOLD_PERCENTILE = 90.0
 ATTENTION_MARGIN = 0.0
 MIN_LOF_NEIGHBORS = 3
-TWO_CYCLE_CHANGE_THRESHOLD = 0.25
+TWO_CYCLE_CHANGE_THRESHOLD = 0.15
 MIN_REGRESSION_CYCLES = 3
 AUTH_USERNAME = "brenda"
 AUTH_PASSWORD_SHA256 = "28f1a40fbf66bd178682110e4842f5d05b83fa0dc6819e7fa3a3246e157cd983"
@@ -593,7 +593,7 @@ def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, rad
         frame.at[index, "cycle_change_percent"] = change_percent
         frame.at[index, "cycle_reference_value"] = previous_value
         if change_percent > TWO_CYCLE_CHANGE_THRESHOLD:
-            frame.at[index, "cycle_change_status"] = f"diferença ponto a ponto: {change_percent * 100:g}% (limite: 25%)"
+            frame.at[index, "cycle_change_status"] = f"diferença ponto a ponto: {change_percent * 100:g}% (limite: 15%)"
     return frame
 
 
