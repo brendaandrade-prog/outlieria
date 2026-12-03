@@ -2065,21 +2065,21 @@ def main():
         # Mantém a sequência original da planilha; o catálogo global é apenas fallback.
         element_options = ordered_unique(result.element) or element_order or ["Sem dados"]
         depth_options = ordered_unique(result.depth) or ["Sem dados"]
-        with st.container(key="chart_filters"):
-            element_col, depth_col, crop_col, _ = st.columns([1, 1, 1, 2.4], gap="small")
-            with element_col:
-                element = st.selectbox("Elemento", element_options, format_func=element_label, label_visibility="collapsed")
-            with depth_col:
-                depth = st.selectbox("Profundidade", depth_options, label_visibility="collapsed")
-            crop_source = result[(result.element == element) & (result.depth == depth)]
-            crop_options = ["Todas"] + ordered_unique(crop_source.get("graph_crop", pd.Series(dtype=object)))
-            with crop_col:
-                selected_chart_crop = st.selectbox("Lavoura", crop_options, key="vision_chart_crop", label_visibility="collapsed")
-        chart = result[(result.element == element) & (result.depth == depth)].copy()
-        if selected_chart_crop != "Todas":
-            chart = chart[chart.graph_crop.astype(str) == str(selected_chart_crop)].copy()
         c1, c2 = st.columns([3,1])
         with c1:
+            with st.container(key="chart_filters"):
+                element_col, depth_col, crop_col, _ = st.columns([1, 1, 1, 2.4], gap="small")
+                with element_col:
+                    element = st.selectbox("Elemento", element_options, format_func=element_label, label_visibility="collapsed")
+                with depth_col:
+                    depth = st.selectbox("Profundidade", depth_options, label_visibility="collapsed")
+                crop_source = result[(result.element == element) & (result.depth == depth)]
+                crop_options = ["Todas"] + ordered_unique(crop_source.get("graph_crop", pd.Series(dtype=object)))
+                with crop_col:
+                    selected_chart_crop = st.selectbox("Lavoura", crop_options, key="vision_chart_crop", label_visibility="collapsed")
+            chart = result[(result.element == element) & (result.depth == depth)].copy()
+            if selected_chart_crop != "Todas":
+                chart = chart[chart.graph_crop.astype(str) == str(selected_chart_crop)].copy()
             if not chart.empty:
                 y_domain = current_year_axis_domain(result, element, depth)
                 render_scatter(chart, y_domain=y_domain, element_name=element)
