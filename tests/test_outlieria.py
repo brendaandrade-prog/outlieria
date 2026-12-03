@@ -234,7 +234,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
 
     def test_cycle_rule_mode_follows_user_cycle_number(self):
         self.assertEqual(app.cycle_rule_mode(1)[0], "1 ciclo")
-        self.assertEqual(app.cycle_rule_mode(2)[0], "até 2 ciclos")
+        self.assertEqual(app.cycle_rule_mode(2)[0], "2 ciclos")
         self.assertEqual(app.cycle_rule_mode(3)[0], "a partir de 3 ciclos")
         self.assertNotIn("regressão", app.cycle_rule_mode(2)[1])
         self.assertNotIn("LOF", app.cycle_rule_mode(2)[1])
@@ -276,6 +276,17 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertEqual(ca_row["ca_mg_status"], "outlier: Ca <= Mg")
         self.assertEqual(ph_row["rule_status"], "outlier")
         self.assertIn("quartil", ph_row["extreme_status"])
+
+    def test_cycle_two_uses_delta_robust_z_and_spatial_cluster(self):
+        current_rows = []
+        historical_rows = []
+        for index in range(15):
+            longitude = -50.0 + (index * 0.00001 if index < 5 else 0.1 + index * 0.00001)
+            current_value = 5.0 if index < 5 else 6.0
+            current_rows.append({"sample_index": index, "element": "S", "depth": "0-10 cm", "value": current_value, "longitude": longitude, "latitude": -20.0})
+            historical_rows.append({"year": 2023, "element": "S", "depth": "0-10 cm", "S": current_value + (1.0 if index < 5 else 0.0), "longitude": longitude, "latitude": -20.0})
+        checked = app.apply_cycle_rules(pd.DataFrame(current_rows), 2, radius_m=200, reference_sample=pd.DataFrame(historical_rows))
+        self.assertTrue(checked.loc[:4, "cycle_change_status"].astype(str).str.contains("Gi*", regex=False).any())
 
     def test_cycle_three_does_not_apply_ca_mg_or_extremes(self):
         result = pd.DataFrame([

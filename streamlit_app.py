@@ -424,7 +424,7 @@ def cycle_rule_mode(cycle_current: int) -> tuple[str, list[str]]:
     if cycle_current <= 1:
         return "1 ciclo", ["pH/SMP", "Ca/Mg", "quartis regionais"]
     if cycle_current == 2:
-        return "até 2 ciclos", ["pH/SMP", "Ca/Mg", "quartis regionais"]
+        return "2 ciclos", ["pH/SMP", "Ca/Mg", "Δ regional", "Gi* espacial"]
     return "a partir de 3 ciclos", ["pH/SMP", "LOF", "regressão"]
 
 
@@ -449,7 +449,7 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
     mode, sequence = cycle_rule_mode(cycle_current)
     cycle_label = f"{cycle_current}º ciclo" if cycle_current > 1 else "1º ciclo"
     sequence_label = " + ".join(sequence)
-    if cycle_current <= 2:
+    if cycle_current == 1:
         detail = (
             f"<div class='cycle-rule-popover'><div class='section-kicker'>regras do ciclo informado</div>"
             f"<h4>{cycle_label} · {mode}</h4>"
@@ -458,6 +458,16 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
             f"<li><strong>Ca/Mg:</strong> sinaliza Ca ≤ Mg no mesmo ponto.</li>"
             f"<li><strong>Quartis:</strong> valor fora de Q1 − 1,5×IQR ou Q3 + 1,5×IQR na região do raio.</li></ul>"
             f"<p class='mono'>LOF e regressão ficam reservados para a partir do 3º ciclo · raio configurado: {float(radius_m):g} m.</p></div>"
+        )
+    elif cycle_current == 2:
+        detail = (
+            f"<div class='cycle-rule-popover'><div class='section-kicker'>regras do ciclo informado</div>"
+            f"<h4>{cycle_label} · {mode}</h4>"
+            f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg, variação regional e Gi* espacial.</p>"
+            f"<ul><li><strong>Δ por elemento:</strong> ciclo 2 menos ciclo 1, pareado pela proximidade espacial.</li>"
+            f"<li><strong>z robusto:</strong> mediana e MAD calculados separadamente para cada elemento e profundidade.</li>"
+            f"<li><strong>Mancha:</strong> média dos Δ dos vizinhos no raio e teste de permutação; sinaliza agrupamento de quedas.</li></ul>"
+            f"<p class='mono'>Corte individual: z ≤ −2 · significância espacial: p &lt; 0,05 · raio: {float(radius_m):g} m.</p></div>"
         )
     else:
         detail = (
@@ -535,20 +545,83 @@ def apply_quartile_values_rule(result: pd.DataFrame, radius_m: float, multiplier
     return frame
 
 
-def apply_cycle_rules(result: pd.DataFrame, cycle_current: int, radius_m: float = MAX_DISTANCE_M) -> pd.DataFrame:
-    """Aplica Ca/Mg e quartis regionais apenas nos ciclos 1 e 2."""
+def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, radius_m: float) -> pd.DataFrame:
+    """Compara os dois ciclos por elemento usando Δ, z robusto e Gi* local."""
+    frame = result.copy()
+    frame["cycle_change_status"] = ""
+    if frame.empty or sample is None or sample.empty:
+        return frame
+    historical = sample[sample["year"].astype(str) != CURRENT_YEAR].copy()
+    if historical.empty or not {"year", "depth", "longitude", "latitude"}.issubset(historical.columns):
+        return frame
+    previous_year = historical["year"].astype(int).max()
+    historical = historical[historical["year"].astype(int) == previous_year].copy()
+    rng = np.random.default_rng(42)
+    delta_rows = []
+    for index, target in frame.iterrows():
+        element = str(target.get("element", ""))
+        if element not in historical.columns or pd.isna(target.get("longitude")) or pd.isna(target.get("latitude")):
+            continue
+        candidates = historical[historical["depth"].astype(str) == str(target.get("depth", ""))].copy()
+        candidates["value_numeric"] = pd.to_numeric(candidates[element], errors="coerce")
+        candidates = candidates.dropna(subset=["value_numeric", "longitude", "latitude"])
+        if candidates.empty:
+            continue
+        distances = haversine_vector(
+            float(target["longitude"]), float(target["latitude"]),
+            candidates["longitude"].to_numpy(dtype=float), candidates["latitude"].to_numpy(dtype=float),
+        )
+        candidates = candidates.loc[distances <= float(radius_m)].copy()
+        if candidates.empty:
+            continue
+        nearest = candidates.iloc[int(np.argmin(distances[distances <= float(radius_m)]))]
+        current_value = pd.to_numeric(pd.Series([target.get("value")]), errors="coerce").iloc[0]
+        if pd.notna(current_value):
+            delta_rows.append({"index": index, "element": element, "depth": str(target.get("depth", "")), "delta": float(current_value - nearest["value_numeric"]), "longitude": float(target["longitude"]), "latitude": float(target["latitude"])})
+    if not delta_rows:
+        return frame
+    deltas = pd.DataFrame(delta_rows)
+    for (element, depth), group in deltas.groupby(["element", "depth"]):
+        values = group["delta"].to_numpy(dtype=float)
+        median = float(np.median(values))
+        mad = float(np.median(np.abs(values - median)))
+        scale = max(1.4826 * mad, float(np.std(values)), 1e-6)
+        for row in group.itertuples(index=False):
+            local = group.copy()
+            distances = haversine_vector(row.longitude, row.latitude, local["longitude"].to_numpy(dtype=float), local["latitude"].to_numpy(dtype=float))
+            local = local.loc[distances <= float(radius_m)]
+            local_values = local["delta"].to_numpy(dtype=float)
+            if len(local_values) < 2:
+                continue
+            local_mean = float(local_values.mean())
+            simulated = np.array([rng.choice(values, len(local_values), replace=False).mean() for _ in range(999)])
+            p_value = float(((simulated <= local_mean).sum() + 1) / 1000) if local_mean <= median else float(((simulated >= local_mean).sum() + 1) / 1000)
+            z_score = float((row.delta - median) / scale)
+            significant_direction = (z_score <= -2 and local_mean <= median) or (z_score >= 2 and local_mean >= median)
+            if significant_direction and p_value < 0.05:
+                frame.at[row.index, "cycle_change_status"] = f"Δ regional: {row.delta:g}; z={z_score:.2f}; Gi* p={p_value:.4f}; raio={float(radius_m):g} m"
+    return frame
+
+
+def apply_cycle_rules(result: pd.DataFrame, cycle_current: int, radius_m: float = MAX_DISTANCE_M, reference_sample: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Aplica regras de Ca/Mg e a regra adequada ao número de ciclos."""
     frame = result.copy()
     mode, _ = cycle_rule_mode(cycle_current)
     frame["cycle_current"] = int(cycle_current)
     frame["cycle_rule_mode"] = mode
     frame["rule_status"] = ""
+    frame["extreme_status"] = ""
     if cycle_current <= 2:
         frame = apply_ca_mg_rule(frame)
-        frame = apply_quartile_values_rule(frame, radius_m)
+        if cycle_current == 2 and reference_sample is not None:
+            frame = apply_two_cycle_spatial_rule(frame, reference_sample, radius_m)
+        else:
+            frame = apply_quartile_values_rule(frame, radius_m)
         ca_alert = frame["ca_mg_status"].astype(str).ne("")
+        change_alert = frame.get("cycle_change_status", pd.Series("", index=frame.index)).astype(str).ne("")
         extreme_alert = frame["extreme_status"].astype(str).ne("")
         ph_smp_alert = frame.get("ph_smp_status", pd.Series("", index=frame.index)).astype(str).eq("anomalia: pH > SMP")
-        frame.loc[ca_alert | extreme_alert | ph_smp_alert, "rule_status"] = "outlier"
+        frame.loc[ca_alert | extreme_alert | change_alert | ph_smp_alert, "rule_status"] = "outlier"
     else:
         frame["ca_mg_status"] = "não aplicado: ciclo atual a partir do 3º"
         frame["extreme_status"] = "não aplicado: ciclo atual a partir do 3º"
@@ -1203,7 +1276,7 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
     result["reg_rule"] = result["reg_rule"].fillna(f"Regressão não calculada; mínimo={MIN_REGRESSION_CYCLES} ciclos; raio={radius_m:g} m")
     result["final_status"] = result.apply(combine_detection, axis=1)
     result = apply_ph_smp_validation(result)
-    result = apply_cycle_rules(result, cycle_current, radius_m)
+    result = apply_cycle_rules(result, cycle_current, radius_m, reference_sample=sample)
     result["final_status"] = result.apply(combine_detection, axis=1)
     result["display_status"] = result.apply(display_classification, axis=1)
     client_name = shp_producer or (str(result.client.dropna().iloc[0]) if not result.empty and result.client.notna().any() else "Sem cliente")
