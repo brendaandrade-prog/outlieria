@@ -1524,7 +1524,8 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
             grid_parts.append(f'<line x1="{separator_x:.1f}" x2="{separator_x:.1f}" y1="{top}" y2="{height-bottom}" stroke="#cbd4c4" stroke-width="1.2" stroke-dasharray="3 3"/>')
         center_x = sx((start_x + end_x) / 2)
         label = html.escape(crop_name)
-        label_y = height - bottom + (50 if many_crops else 17)
+        # Mantém os nomes das lavouras próximos da linha do eixo X.
+        label_y = height - bottom + (32 if many_crops else 9)
         if many_crops:
             grid_parts.append(f'<text x="{center_x:.1f}" y="{label_y}" text-anchor="end" transform="rotate(-45 {center_x:.1f} {label_y})" font-family="IBM Plex Mono, monospace" font-size="9" font-weight="600" fill="#6f7c76">{label}</text>')
         else:
@@ -1561,7 +1562,8 @@ def render_confirmed_outlier_bars(result: pd.DataFrame) -> None:
     max_count = int(counts.max())
     rows = []
     for index, (element, count) in enumerate(counts.items()):
-        y = 62 + index * row_height
+        # A primeira barra começa logo abaixo da descrição do ranking.
+        y = 38 + index * row_height
         label = html.escape(element_label(element))
         bar_width = max(8, (int(count) / max_count) * 188)
         bar_color = "#c94b35" if index == 0 else "#d8793e"
@@ -2092,16 +2094,20 @@ def main():
         # exibida mesmo quando LOF e regressão não confirmam o ponto.
         table = select_table_alerts(result)
         # Estado visual original da tabela nativa; os três selects permanecem como filtros.
-        header_filters = st.columns([1.2, 1.35, 1.2, 1.2, 1.0, 0.9])
+        header_filters = st.columns([1.05, 1.25, 1.15, 1.15, 1.35, 0.75])
         with header_filters[1]:
             selected_crop = st.selectbox("Lavoura", ["Todas"] + sorted(table.crop.dropna().astype(str).unique().tolist()), key="table_filter_crop", label_visibility="collapsed")
         with header_filters[2]:
             selected_depth = st.selectbox("Profundidade", ["Todas"] + sorted(table.depth.dropna().astype(str).unique().tolist()), key="table_filter_depth", label_visibility="collapsed")
         with header_filters[3]:
                 selected_element = st.selectbox("Elemento", ["Todos"] + element_order, key="table_filter_element", format_func=lambda value: "Todos" if value == "Todos" else element_label(value), label_visibility="collapsed")
+        with header_filters[4]:
+            classification_options = ["Todas"] + sorted(table.display_status.dropna().astype(str).unique().tolist()) if "display_status" in table.columns else ["Todas"]
+            selected_classification = st.selectbox("Classificação", classification_options, key="table_filter_classification", label_visibility="collapsed")
         if selected_crop != "Todas": table = table[table.crop.astype(str) == selected_crop]
         if selected_depth != "Todas": table = table[table.depth.astype(str) == selected_depth]
         if selected_element != "Todos": table = table[table.element.astype(str) == selected_element]
+        if selected_classification != "Todas": table = table[table.display_status.astype(str) == selected_classification]
         st.dataframe(frame_for_display(table), column_config={"valor": st.column_config.NumberColumn("valor", format="%.2f")}, use_container_width=True, hide_index=True, height=430)
 
 
