@@ -468,8 +468,8 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
             f"<h4>{cycle_label} · {mode}</h4>"
             f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg e comparação por grade entre ciclos.</p>"
             f"<ul><li><strong>Grade:</strong> limite do SHP dividido em 10×10 células.</li>"
-            f"<li><strong>Buffers:</strong> cada ponto propaga o pH por 150 m; sobreposições recebem a média.</li>"
-            f"<li><strong>Outlier:</strong> diferença absoluta de pH maior que 0,7 entre as grades dos ciclos.</li></ul>"
+            f"<li><strong>Buffers:</strong> cada ponto propaga o pH por 150 m; nas sobreposições é escolhido um único ponto histórico mais próximo.</li>"
+            f"<li><strong>Outlier:</strong> diferença absoluta de pH maior que 0,7 entre o ponto atual e seu correspondente histórico.</li></ul>"
             f"<p class='mono'>Comparação célula a célula · buffer: 150 m · limite: ±0,7 pH.</p></div>"
         )
     else:
@@ -560,7 +560,7 @@ def _grid_centers(geometry: object, size: int = TWO_CYCLE_GRID_SIZE) -> np.ndarr
 
 
 def _buffer_grid_values(points: pd.DataFrame, centers: np.ndarray, element: str = "PH") -> np.ndarray:
-    """Propaga valores dos pontos pelos buffers e faz média nas interseções."""
+    """Propaga o valor de um único ponto mais próximo para cada célula."""
     values = np.full(len(centers), np.nan, dtype=float)
     if points.empty or len(centers) == 0:
         return values
@@ -572,22 +572,31 @@ def _buffer_grid_values(points: pd.DataFrame, centers: np.ndarray, element: str 
             float(center[0]), float(center[1]),
             points["longitude"].to_numpy(dtype=float), points["latitude"].to_numpy(dtype=float),
         )
-        nearby = points.loc[distances <= TWO_CYCLE_BUFFER_M, "value_numeric"]
-        if not nearby.empty:
-            values[position] = float(nearby.mean())
+        eligible = np.flatnonzero(distances <= TWO_CYCLE_BUFFER_M)
+        if len(eligible):
+            nearest = eligible[int(np.argmin(distances[eligible]))]
+            values[position] = float(points.iloc[nearest]["value_numeric"])
     return values
 
 
 def _buffer_value_at_point(points: pd.DataFrame, longitude: float, latitude: float) -> float:
-    """Calcula a superfície do buffer na posição do ponto-alvo."""
+    """Retorna um único valor histórico correspondente ao ponto-alvo.
+
+    A grade/buffer localiza candidatos, mas não mistura valores. Primeiro é
+    priorizado o ponto praticamente coincidente; caso não exista, escolhe-se o
+    candidato mais próximo dentro de 150 m.
+    """
     if points.empty:
         return float("nan")
     distances = haversine_vector(
         longitude, latitude,
         points["longitude"].to_numpy(dtype=float), points["latitude"].to_numpy(dtype=float),
     )
-    nearby = points.loc[distances <= TWO_CYCLE_BUFFER_M, "value_numeric"]
-    return float(nearby.mean()) if not nearby.empty else float("nan")
+    eligible = np.flatnonzero(distances <= TWO_CYCLE_BUFFER_M)
+    if len(eligible) == 0:
+        return float("nan")
+    nearest = eligible[int(np.argmin(distances[eligible]))]
+    return float(points.iloc[nearest]["value_numeric"])
 
 
 def apply_two_cycle_spatial_rule(
@@ -596,12 +605,12 @@ def apply_two_cycle_spatial_rule(
     radius_m: float,
     polygons: list[PolygonRecord] | None = None,
 ) -> pd.DataFrame:
-    """Compara pH de dois ciclos por superfícies criadas em uma grade 10x10.
+    """Compara pH de dois ciclos usando a grade apenas para localização.
 
-    Cada ciclo recebe uma grade com os mesmos centros dentro do polígono. O
-    valor de cada célula é a média dos pontos cujo buffer de 150 m alcança a
-    célula. As grades são relacionadas célula a célula; diferença absoluta de
-    pH superior a 0,7 sinaliza o ponto atual associado à célula.
+    A grade 10x10 organiza o espaço e o buffer de 150 m define os candidatos
+    históricos. Não há média entre pontos: o valor atual é o próprio valor do
+    ponto e o valor anterior é o ponto histórico mais próximo no mesmo local.
+    Diferença absoluta de pH superior a 0,7 sinaliza o ponto.
     """
     frame = result.copy()
     frame["cycle_change_status"] = ""
@@ -668,18 +677,11 @@ def apply_two_cycle_spatial_rule(
         target_longitude = float(target["longitude"])
         target_latitude = float(target["latitude"])
         nearest = int(np.argmin(haversine_vector(target_longitude, target_latitude, centers_current[:, 0], centers_current[:, 1])))
-        # The regular grid is the common spatial frame, but the value assigned
-        # to the point must be evaluated at the point's exact coordinate. A
-        # nearest grid center can be far enough away to mix another cell or to
-        # miss the 150 m buffer, which can hide a real local change such as the
-        # C004 case. The buffer-at-point is the local value of the associated
-        # grid surface and is used for the decision and audit columns.
-        current_grid_value = _buffer_value_at_point(current_points, target_longitude, target_latitude)
+        # The current value is never averaged: it is exactly the value of the
+        # current point. The historical value is one point only, selected by
+        # nearest distance inside the 150 m buffer.
+        current_grid_value = float(pd.to_numeric(pd.Series([target.get("value")]), errors="coerce").iloc[0])
         previous_grid_value = _buffer_value_at_point(historical_target, target_longitude, target_latitude)
-        if pd.isna(current_grid_value):
-            current_grid_value = values_current[nearest]
-        if pd.isna(previous_grid_value):
-            previous_grid_value = values_previous[nearest] if nearest < len(values_previous) else np.nan
         if pd.isna(current_grid_value) or pd.isna(previous_grid_value):
             continue
         delta = float(current_grid_value - previous_grid_value)
