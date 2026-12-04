@@ -668,16 +668,18 @@ def apply_two_cycle_spatial_rule(
         target_longitude = float(target["longitude"])
         target_latitude = float(target["latitude"])
         nearest = int(np.argmin(haversine_vector(target_longitude, target_latitude, centers_current[:, 0], centers_current[:, 1])))
-        current_grid_value = values_current[nearest]
-        previous_grid_value = values_previous[nearest] if nearest < len(values_previous) else np.nan
-        # A regular 10x10 grid can be coarser than the point spacing. In that
-        # case the nearest cell may not be reached by any 150 m buffer. The
-        # point itself still lies in the intended local surface, so evaluate
-        # the same buffer at the target coordinate instead of discarding it.
+        # The regular grid is the common spatial frame, but the value assigned
+        # to the point must be evaluated at the point's exact coordinate. A
+        # nearest grid center can be far enough away to mix another cell or to
+        # miss the 150 m buffer, which can hide a real local change such as the
+        # C004 case. The buffer-at-point is the local value of the associated
+        # grid surface and is used for the decision and audit columns.
+        current_grid_value = _buffer_value_at_point(current_points, target_longitude, target_latitude)
+        previous_grid_value = _buffer_value_at_point(historical_target, target_longitude, target_latitude)
         if pd.isna(current_grid_value):
-            current_grid_value = _buffer_value_at_point(current_points, target_longitude, target_latitude)
+            current_grid_value = values_current[nearest]
         if pd.isna(previous_grid_value):
-            previous_grid_value = _buffer_value_at_point(historical_target, target_longitude, target_latitude)
+            previous_grid_value = values_previous[nearest] if nearest < len(values_previous) else np.nan
         if pd.isna(current_grid_value) or pd.isna(previous_grid_value):
             continue
         delta = float(current_grid_value - previous_grid_value)
