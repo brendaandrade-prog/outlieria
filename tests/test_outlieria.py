@@ -291,6 +291,21 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertEqual(checked.loc[1, "cycle_change_status"], "")
         self.assertAlmostEqual(checked.loc[0, "cycle_change_percent"], 0.4)
 
+    def test_cycle_two_uses_modal_ph_band_in_previous_regional_cycle(self):
+        current = pd.DataFrame([
+            {"sample_index": 1, "crop": "L01a", "element": "PH", "depth": "0-10 cm", "value": 4.9, "longitude": -50.0, "latitude": -20.0},
+            {"sample_index": 2, "crop": "L01a", "element": "PH", "depth": "0-10 cm", "value": 5.8, "longitude": -50.001, "latitude": -20.0},
+        ])
+        historical = pd.DataFrame([
+            {"year": 2023, "crop": "L01a", "depth": "0-10 cm", "PH": 5.7, "longitude": -50.0001, "latitude": -20.0},
+            {"year": 2023, "crop": "L01a", "depth": "0-10 cm", "PH": 5.8, "longitude": -50.0002, "latitude": -20.0},
+            {"year": 2023, "crop": "L01a", "depth": "0-10 cm", "PH": 5.9, "longitude": -50.0003, "latitude": -20.0},
+        ])
+        checked = app.apply_cycle_rules(current, 2, radius_m=200, reference_sample=historical)
+        self.assertIn("diferença de 2 faixas", checked.loc[0, "cycle_change_status"])
+        self.assertEqual(checked.loc[1, "cycle_change_status"], "")
+        self.assertIn("faixa 4", checked.loc[0, "cycle_reference_band"])
+
     def test_cycle_three_does_not_apply_ca_mg_or_extremes(self):
         result = pd.DataFrame([
             {"sample_index": 1, "element": "CA", "value": 4.0},

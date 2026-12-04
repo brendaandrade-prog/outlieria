@@ -58,6 +58,15 @@ LOF_THRESHOLD_PERCENTILE = 90.0
 ATTENTION_MARGIN = 0.0
 MIN_LOF_NEIGHBORS = 3
 TWO_CYCLE_CHANGE_THRESHOLD = 0.15
+PH_RATE_BANDS = (
+    (float("-inf"), 4.5, 0.0),
+    (4.5, 5.0, 3.82),
+    (5.0, 5.5, 34.49),
+    (5.5, 6.0, 52.52),
+    (6.0, 6.5, 9.17),
+    (6.5, 7.0, 0.0),
+    (7.0, float("inf"), 0.0),
+)
 MIN_REGRESSION_CYCLES = 3
 AUTH_USERNAME = "brenda"
 AUTH_PASSWORD_SHA256 = "28f1a40fbf66bd178682110e4842f5d05b83fa0dc6819e7fa3a3246e157cd983"
@@ -464,11 +473,11 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
         detail = (
             f"<div class='cycle-rule-popover'><div class='section-kicker'>regras do ciclo informado</div>"
             f"<h4>{cycle_label} · {mode}</h4>"
-            f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg, variação regional e Gi* espacial.</p>"
-            f"<ul><li><strong>Δ por elemento:</strong> ciclo 2 menos ciclo 1, pareado pela proximidade espacial.</li>"
-            f"<li><strong>z robusto:</strong> mediana e MAD calculados separadamente para cada elemento e profundidade.</li>"
-            f"<li><strong>Mancha:</strong> média dos Δ dos vizinhos no raio e teste de permutação; sinaliza agrupamento de quedas.</li></ul>"
-            f"<p class='mono'>Corte individual: z ≤ −2 · significância espacial: p &lt; 0,05 · raio: {float(radius_m):g} m.</p></div>"
+            f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg e comparação regional no ciclo anterior.</p>"
+            f"<ul><li><strong>pH:</strong> cada valor é classificado nas faixas da legenda; a faixa modal anterior é calculada na região do raio.</li>"
+            f"<li><strong>Outlier de pH:</strong> diferença de mais de uma faixa em relação à faixa modal regional.</li>"
+            f"<li><strong>Demais elementos:</strong> comparação ponto a ponto com variação superior a 15%.</li></ul>"
+            f"<p class='mono'>Referência regional: raio de {float(radius_m):g} m · pH: limite de 1 faixa.</p></div>"
         )
     else:
         detail = (
@@ -546,54 +555,93 @@ def apply_quartile_values_rule(result: pd.DataFrame, radius_m: float, multiplier
     return frame
 
 
-def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, radius_m: float) -> pd.DataFrame:
-    """Compara o mesmo ponto entre os dois ciclos e sinaliza mudanças acima de 35%.
+def ph_rate_band(value: object) -> tuple[int, float, str] | None:
+    """Retorna classe, taxa e rótulo da faixa de pH da legenda."""
+    numeric = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
+    if pd.isna(numeric):
+        return None
+    value = float(numeric)
+    for index, (lower, upper, rate) in enumerate(PH_RATE_BANDS):
+        if lower < value <= upper if index == 0 else lower < value <= upper:
+            if index == 0 and value <= 4.5:
+                return index, rate, "≤ 4,5"
+            if index == len(PH_RATE_BANDS) - 1:
+                return index, rate, "> 7,0"
+            return index, rate, f"> {lower:g}–{upper:g}"
+    return None
 
-    ``radius_m`` permanece na assinatura por compatibilidade com a pipeline, mas
-    não participa desta regra. O pareamento é feito pela mesma coordenada,
-    elemento e profundidade; a chave de coordenadas arredondada evita que uma
-    diferença residual de casas decimais impeça o pareamento do mesmo ponto.
+
+def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, radius_m: float) -> pd.DataFrame:
+    """Aplica a regra de dois ciclos por região, com pH baseado na legenda.
+
+    Para pH, cada ponto é convertido à faixa/taxa da legenda. A referência é a
+    faixa mais frequente no ciclo anterior disponível para a mesma lavoura,
+    profundidade e região do raio. Uma diferença de mais de uma faixa sinaliza
+    outlier. Os demais elementos mantêm a comparação ponto a ponto de 15%.
     """
     frame = result.copy()
     frame["cycle_change_status"] = ""
     frame["cycle_delta"] = np.nan
     frame["cycle_change_percent"] = np.nan
     frame["cycle_reference_value"] = np.nan
+    frame["cycle_reference_band"] = ""
+    frame["cycle_reference_rate"] = np.nan
     if frame.empty or sample is None or sample.empty:
         return frame
     historical = sample[sample["year"].astype(str) != CURRENT_YEAR].copy()
     if historical.empty or not {"year", "depth", "longitude", "latitude"}.issubset(historical.columns):
         return frame
-    previous_year = historical["year"].astype(int).max()
-    historical = historical[historical["year"].astype(int) == previous_year].copy()
     for index, target in frame.iterrows():
         element = str(target.get("element", ""))
         if element not in historical.columns or pd.isna(target.get("longitude")) or pd.isna(target.get("latitude")):
             continue
+        target_crop = str(target.get("crop", "")).strip()
+        crop_historical = historical
+        if "crop" in historical.columns and target_crop and target_crop != "nan":
+            same_crop = historical[historical["crop"].astype(str).str.strip() == target_crop]
+            if not same_crop.empty:
+                crop_historical = same_crop
+        previous_year = crop_historical["year"].astype(int).max()
+        historical_target = crop_historical[crop_historical["year"].astype(int) == previous_year].copy()
         target_lon = float(target["longitude"])
         target_lat = float(target["latitude"])
-        historical_longitude = pd.to_numeric(historical["longitude"], errors="coerce").round(7)
-        historical_latitude = pd.to_numeric(historical["latitude"], errors="coerce").round(7)
-        candidates = historical[
-            (historical["depth"].astype(str) == str(target.get("depth", "")))
-            & (historical_longitude == round(target_lon, 7))
-            & (historical_latitude == round(target_lat, 7))
-        ].copy()
+        candidates = historical_target[historical_target["depth"].astype(str) == str(target.get("depth", ""))].copy()
         candidates["value_numeric"] = pd.to_numeric(candidates[element], errors="coerce")
         candidates = candidates.dropna(subset=["value_numeric", "longitude", "latitude"])
         if candidates.empty:
             continue
-        previous_value = float(candidates.iloc[0]["value_numeric"])
         current_value = pd.to_numeric(pd.Series([target.get("value")]), errors="coerce").iloc[0]
         if pd.isna(current_value):
             continue
-        delta = float(current_value - previous_value)
-        change_percent = np.inf if previous_value == 0 and delta != 0 else (0.0 if previous_value == 0 else abs(delta) / abs(previous_value))
-        frame.at[index, "cycle_delta"] = delta
-        frame.at[index, "cycle_change_percent"] = change_percent
-        frame.at[index, "cycle_reference_value"] = previous_value
-        if change_percent > TWO_CYCLE_CHANGE_THRESHOLD:
-            frame.at[index, "cycle_change_status"] = f"diferença ponto a ponto: {change_percent * 100:g}% (limite: 15%)"
+        distances = haversine_vector(target_lon, target_lat, candidates["longitude"].to_numpy(dtype=float), candidates["latitude"].to_numpy(dtype=float))
+        regional = candidates.loc[distances <= float(radius_m)].copy()
+        if regional.empty:
+            continue
+        if element.upper() == "PH":
+            regional["band"] = regional["value_numeric"].map(lambda value: ph_rate_band(value)[0] if ph_rate_band(value) else np.nan)
+            regional = regional.dropna(subset=["band"])
+            current_band = ph_rate_band(current_value)
+            if regional.empty or current_band is None:
+                continue
+            counts = regional["band"].astype(int).value_counts()
+            reference_band = int(counts.index[0])
+            reference_rate = float(PH_RATE_BANDS[reference_band][2])
+            band_difference = abs(current_band[0] - reference_band)
+            frame.at[index, "cycle_reference_band"] = f"faixa {reference_band + 1}: {PH_RATE_BANDS[reference_band][0]:g}–{PH_RATE_BANDS[reference_band][1]:g}"
+            frame.at[index, "cycle_reference_rate"] = reference_rate
+            frame.at[index, "cycle_change_percent"] = float(abs(current_band[1] - reference_rate))
+            if band_difference > 1:
+                frame.at[index, "cycle_change_status"] = f"pH regional: {current_band[2]} ({current_band[1]:g}%) vs faixa modal anterior ({reference_rate:g}%); diferença de {band_difference} faixas"
+        else:
+            nearest = regional.iloc[int(np.argmin(haversine_vector(target_lon, target_lat, regional["longitude"].to_numpy(dtype=float), regional["latitude"].to_numpy(dtype=float))))]
+            previous_value = float(nearest["value_numeric"])
+            delta = float(current_value - previous_value)
+            change_percent = np.inf if previous_value == 0 and delta != 0 else (0.0 if previous_value == 0 else abs(delta) / abs(previous_value))
+            frame.at[index, "cycle_delta"] = delta
+            frame.at[index, "cycle_change_percent"] = change_percent
+            frame.at[index, "cycle_reference_value"] = previous_value
+            if change_percent > TWO_CYCLE_CHANGE_THRESHOLD:
+                frame.at[index, "cycle_change_status"] = f"diferença ponto a ponto: {change_percent * 100:g}% (limite: 15%)"
     return frame
 
 
