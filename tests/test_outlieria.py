@@ -292,6 +292,19 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertTrue((checked["cycle_delta"] > 0.7).all())
         self.assertTrue((checked["rule_status"] == "outlier").all())
 
+    def test_cycle_two_falls_back_to_buffer_at_target_point_when_grid_cell_is_empty(self):
+        current = pd.DataFrame([
+            {"sample_index": 1, "crop": "L02a", "polygon_index": 0, "element": "PH", "depth": "0-10 cm", "value": 5.4, "longitude": -50.001, "latitude": -20.001},
+        ])
+        historical = pd.DataFrame([
+            {"year": 2023, "crop": "L02a", "polygon_index": 0, "depth": "0-10 cm", "PH": 6.3, "longitude": -50.001, "latitude": -20.001},
+        ])
+        boundary = Polygon([(-50.01, -20.01), (-49.99, -20.01), (-49.99, -19.99), (-50.01, -19.99)])
+        checked = app.apply_cycle_rules(current, 2, radius_m=200, reference_sample=historical, polygons=[app.PolygonRecord(boundary, 1.0)])
+        self.assertAlmostEqual(float(checked.loc[0, "cycle_delta"]), -0.9, places=6)
+        self.assertIn("limite ±0,7", checked.loc[0, "cycle_change_status"])
+        self.assertEqual(checked.loc[0, "rule_status"], "outlier")
+
     def test_cycle_three_does_not_apply_ca_mg_or_extremes(self):
         result = pd.DataFrame([
             {"sample_index": 1, "element": "CA", "value": 4.0},
