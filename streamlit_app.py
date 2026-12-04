@@ -641,8 +641,11 @@ def apply_two_cycle_spatial_rule(
         crop_historical = historical
         if "crop" in historical.columns and target_crop and target_crop != "nan":
             same_crop = historical[historical["crop"].astype(str).str.strip() == target_crop]
-            if not same_crop.empty:
-                crop_historical = same_crop
+            # Nunca comparar com outra lavoura: se não há ciclo anterior da
+            # mesma lavoura, o ponto fica sem referência temporal.
+            if same_crop.empty:
+                continue
+            crop_historical = same_crop
         previous_year = crop_historical["year"].astype(int).max()
         historical_target = crop_historical[crop_historical["year"].astype(int) == previous_year].copy()
         depth = str(target.get("depth", ""))
