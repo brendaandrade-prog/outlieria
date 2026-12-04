@@ -277,34 +277,20 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertEqual(ph_row["rule_status"], "outlier")
         self.assertIn("quartil", ph_row["extreme_status"])
 
-    def test_cycle_two_compares_same_point_and_flags_changes_above_35_percent(self):
-        current_rows = [
-            {"sample_index": 1, "element": "S", "depth": "0-10 cm", "value": 14.0, "longitude": -50.0, "latitude": -20.0},
-            {"sample_index": 2, "element": "S", "depth": "0-10 cm", "value": 11.0, "longitude": -50.1, "latitude": -20.0},
-        ]
-        historical_rows = [
-            {"year": 2023, "element": "S", "depth": "0-10 cm", "S": 10.0, "longitude": -50.0, "latitude": -20.0},
-            {"year": 2023, "element": "S", "depth": "0-10 cm", "S": 10.0, "longitude": -50.1, "latitude": -20.0},
-        ]
-        checked = app.apply_cycle_rules(pd.DataFrame(current_rows), 2, radius_m=1, reference_sample=pd.DataFrame(historical_rows))
-        self.assertIn("15%", checked.loc[0, "cycle_change_status"])
-        self.assertEqual(checked.loc[1, "cycle_change_status"], "")
-        self.assertAlmostEqual(checked.loc[0, "cycle_change_percent"], 0.4)
-
-    def test_cycle_two_uses_modal_ph_band_in_previous_regional_cycle(self):
+    def test_cycle_two_uses_grid_buffers_and_flags_ph_delta_above_point_seven(self):
         current = pd.DataFrame([
-            {"sample_index": 1, "crop": "L01a", "element": "PH", "depth": "0-10 cm", "value": 4.9, "longitude": -50.0, "latitude": -20.0},
-            {"sample_index": 2, "crop": "L01a", "element": "PH", "depth": "0-10 cm", "value": 5.8, "longitude": -50.001, "latitude": -20.0},
+            {"sample_index": 1, "crop": "L01a", "polygon_index": 0, "element": "PH", "depth": "0-10 cm", "value": 6.0, "longitude": -50.0000, "latitude": -20.0000},
+            {"sample_index": 2, "crop": "L01a", "polygon_index": 0, "element": "PH", "depth": "0-10 cm", "value": 6.0, "longitude": -50.0005, "latitude": -20.0000},
         ])
         historical = pd.DataFrame([
-            {"year": 2023, "crop": "L01a", "depth": "0-10 cm", "PH": 5.7, "longitude": -50.0001, "latitude": -20.0},
-            {"year": 2023, "crop": "L01a", "depth": "0-10 cm", "PH": 5.8, "longitude": -50.0002, "latitude": -20.0},
-            {"year": 2023, "crop": "L01a", "depth": "0-10 cm", "PH": 5.9, "longitude": -50.0003, "latitude": -20.0},
+            {"year": 2023, "crop": "L01a", "polygon_index": 0, "depth": "0-10 cm", "PH": 5.0, "longitude": -50.0000, "latitude": -20.0000},
+            {"year": 2023, "crop": "L01a", "polygon_index": 0, "depth": "0-10 cm", "PH": 5.0, "longitude": -50.0005, "latitude": -20.0000},
         ])
-        checked = app.apply_cycle_rules(current, 2, radius_m=200, reference_sample=historical)
-        self.assertIn("diferença de 2 faixas", checked.loc[0, "cycle_change_status"])
-        self.assertEqual(checked.loc[1, "cycle_change_status"], "")
-        self.assertIn("faixa 4", checked.loc[0, "cycle_reference_band"])
+        boundary = Polygon([(-50.002, -20.002), (-49.998, -20.002), (-49.998, -19.998), (-50.002, -19.998)])
+        checked = app.apply_cycle_rules(current, 2, radius_m=200, reference_sample=historical, polygons=[app.PolygonRecord(boundary, 1.0)])
+        self.assertTrue(checked["cycle_change_status"].astype(str).str.contains("limite ±0,7").all())
+        self.assertTrue((checked["cycle_delta"] > 0.7).all())
+        self.assertTrue((checked["rule_status"] == "outlier").all())
 
     def test_cycle_three_does_not_apply_ca_mg_or_extremes(self):
         result = pd.DataFrame([

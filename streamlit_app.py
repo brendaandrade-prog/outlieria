@@ -57,16 +57,9 @@ MAX_DISTANCE_M = DEFAULT_RADIUS_M  # compatibilidade com análises antigas; o c�
 LOF_THRESHOLD_PERCENTILE = 90.0
 ATTENTION_MARGIN = 0.0
 MIN_LOF_NEIGHBORS = 3
-TWO_CYCLE_CHANGE_THRESHOLD = 0.15
-PH_RATE_BANDS = (
-    (float("-inf"), 4.5, 0.0),
-    (4.5, 5.0, 3.82),
-    (5.0, 5.5, 34.49),
-    (5.5, 6.0, 52.52),
-    (6.0, 6.5, 9.17),
-    (6.5, 7.0, 0.0),
-    (7.0, float("inf"), 0.0),
-)
+TWO_CYCLE_GRID_SIZE = 10
+TWO_CYCLE_BUFFER_M = 150.0
+TWO_CYCLE_PH_DELTA_THRESHOLD = 0.7
 MIN_REGRESSION_CYCLES = 3
 AUTH_USERNAME = "brenda"
 AUTH_PASSWORD_SHA256 = "28f1a40fbf66bd178682110e4842f5d05b83fa0dc6819e7fa3a3246e157cd983"
@@ -434,7 +427,7 @@ def cycle_rule_mode(cycle_current: int) -> tuple[str, list[str]]:
     if cycle_current <= 1:
         return "1 ciclo", ["pH/SMP", "Ca/Mg", "quartis regionais"]
     if cycle_current == 2:
-        return "2 ciclos", ["pH/SMP", "Ca/Mg", "Δ regional", "Gi* espacial"]
+        return "2 ciclos", ["pH/SMP", "Ca/Mg", "grade espacial 10×10", "buffer de 150 m"]
     return "a partir de 3 ciclos", ["pH/SMP", "LOF", "regressão"]
 
 
@@ -473,11 +466,11 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
         detail = (
             f"<div class='cycle-rule-popover'><div class='section-kicker'>regras do ciclo informado</div>"
             f"<h4>{cycle_label} · {mode}</h4>"
-            f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg e comparação regional no ciclo anterior.</p>"
-            f"<ul><li><strong>pH:</strong> cada valor é classificado nas faixas da legenda; a faixa modal anterior é calculada na região do raio.</li>"
-            f"<li><strong>Outlier de pH:</strong> diferença de mais de uma faixa em relação à faixa modal regional.</li>"
-            f"<li><strong>Demais elementos:</strong> comparação ponto a ponto com variação superior a 15%.</li></ul>"
-            f"<p class='mono'>Referência regional: raio de {float(radius_m):g} m · pH: limite de 1 faixa.</p></div>"
+            f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg e comparação por grade entre ciclos.</p>"
+            f"<ul><li><strong>Grade:</strong> limite do SHP dividido em 10×10 células.</li>"
+            f"<li><strong>Buffers:</strong> cada ponto propaga o pH por 150 m; sobreposições recebem a média.</li>"
+            f"<li><strong>Outlier:</strong> diferença absoluta de pH maior que 0,7 entre as grades dos ciclos.</li></ul>"
+            f"<p class='mono'>Comparação célula a célula · buffer: 150 m · limite: ±0,7 pH.</p></div>"
         )
     else:
         detail = (
@@ -555,45 +548,73 @@ def apply_quartile_values_rule(result: pd.DataFrame, radius_m: float, multiplier
     return frame
 
 
-def ph_rate_band(value: object) -> tuple[int, float, str] | None:
-    """Retorna classe, taxa e rótulo da faixa de pH da legenda."""
-    numeric = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
-    if pd.isna(numeric):
-        return None
-    value = float(numeric)
-    for index, (lower, upper, rate) in enumerate(PH_RATE_BANDS):
-        if lower < value <= upper if index == 0 else lower < value <= upper:
-            if index == 0 and value <= 4.5:
-                return index, rate, "≤ 4,5"
-            if index == len(PH_RATE_BANDS) - 1:
-                return index, rate, "> 7,0"
-            return index, rate, f"> {lower:g}–{upper:g}"
-    return None
+def _grid_centers(geometry: object, size: int = TWO_CYCLE_GRID_SIZE) -> np.ndarray:
+    """Cria os centros da grade regular dentro do limite do polígono."""
+    minx, miny, maxx, maxy = geometry.bounds
+    if minx == maxx or miny == maxy:
+        return np.empty((0, 2), dtype=float)
+    xs = np.linspace(minx, maxx, size)
+    ys = np.linspace(miny, maxy, size)
+    centers = [(x, y) for y in ys for x in xs if geometry.contains(Point(x, y)) or geometry.touches(Point(x, y))]
+    return np.asarray(centers, dtype=float)
 
 
-def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, radius_m: float) -> pd.DataFrame:
-    """Aplica a regra de dois ciclos por região, com pH baseado na legenda.
+def _buffer_grid_values(points: pd.DataFrame, centers: np.ndarray, element: str = "PH") -> np.ndarray:
+    """Propaga valores dos pontos pelos buffers e faz média nas interseções."""
+    values = np.full(len(centers), np.nan, dtype=float)
+    if points.empty or len(centers) == 0:
+        return values
+    points = points.dropna(subset=["longitude", "latitude", "value_numeric"])
+    if points.empty:
+        return values
+    for position, center in enumerate(centers):
+        distances = haversine_vector(
+            float(center[0]), float(center[1]),
+            points["longitude"].to_numpy(dtype=float), points["latitude"].to_numpy(dtype=float),
+        )
+        nearby = points.loc[distances <= TWO_CYCLE_BUFFER_M, "value_numeric"]
+        if not nearby.empty:
+            values[position] = float(nearby.mean())
+    return values
 
-    Para pH, cada ponto é convertido à faixa/taxa da legenda. A referência é a
-    faixa mais frequente no ciclo anterior disponível para a mesma lavoura,
-    profundidade e região do raio. Uma diferença de mais de uma faixa sinaliza
-    outlier. Os demais elementos mantêm a comparação ponto a ponto de 15%.
+
+def apply_two_cycle_spatial_rule(
+    result: pd.DataFrame,
+    sample: pd.DataFrame,
+    radius_m: float,
+    polygons: list[PolygonRecord] | None = None,
+) -> pd.DataFrame:
+    """Compara pH de dois ciclos por superfícies criadas em uma grade 10x10.
+
+    Cada ciclo recebe uma grade com os mesmos centros dentro do polígono. O
+    valor de cada célula é a média dos pontos cujo buffer de 150 m alcança a
+    célula. As grades são relacionadas célula a célula; diferença absoluta de
+    pH superior a 0,7 sinaliza o ponto atual associado à célula.
     """
     frame = result.copy()
     frame["cycle_change_status"] = ""
     frame["cycle_delta"] = np.nan
-    frame["cycle_change_percent"] = np.nan
+    frame["cycle_grid_current"] = np.nan
+    frame["cycle_grid_reference"] = np.nan
     frame["cycle_reference_value"] = np.nan
-    frame["cycle_reference_band"] = ""
-    frame["cycle_reference_rate"] = np.nan
     if frame.empty or sample is None or sample.empty:
         return frame
     historical = sample[sample["year"].astype(str) != CURRENT_YEAR].copy()
     if historical.empty or not {"year", "depth", "longitude", "latitude"}.issubset(historical.columns):
         return frame
+    if polygons is None:
+        polygons = []
+    grid_cache: dict[tuple[object, str, str, int, str], tuple[np.ndarray, np.ndarray]] = {}
+
+    def surface(points: pd.DataFrame, geometry: object, key: tuple[object, str, str, int, str]):
+        if key not in grid_cache:
+            centers = _grid_centers(geometry)
+            grid_cache[key] = (centers, _buffer_grid_values(points, centers))
+        return grid_cache[key]
+
     for index, target in frame.iterrows():
         element = str(target.get("element", ""))
-        if element not in historical.columns or pd.isna(target.get("longitude")) or pd.isna(target.get("latitude")):
+        if element.upper() != "PH" or "PH" not in historical.columns or pd.isna(target.get("longitude")) or pd.isna(target.get("latitude")):
             continue
         target_crop = str(target.get("crop", "")).strip()
         crop_historical = historical
@@ -603,49 +624,51 @@ def apply_two_cycle_spatial_rule(result: pd.DataFrame, sample: pd.DataFrame, rad
                 crop_historical = same_crop
         previous_year = crop_historical["year"].astype(int).max()
         historical_target = crop_historical[crop_historical["year"].astype(int) == previous_year].copy()
-        target_lon = float(target["longitude"])
-        target_lat = float(target["latitude"])
-        candidates = historical_target[historical_target["depth"].astype(str) == str(target.get("depth", ""))].copy()
-        candidates["value_numeric"] = pd.to_numeric(candidates[element], errors="coerce")
-        candidates = candidates.dropna(subset=["value_numeric", "longitude", "latitude"])
-        if candidates.empty:
+        depth = str(target.get("depth", ""))
+        polygon_index = target.get("polygon_index", -1)
+        try:
+            polygon_index = int(polygon_index)
+        except (TypeError, ValueError):
+            polygon_index = -1
+        if polygon_index < 0 or polygon_index >= len(polygons):
             continue
-        current_value = pd.to_numeric(pd.Series([target.get("value")]), errors="coerce").iloc[0]
-        if pd.isna(current_value):
+        geometry = polygons[polygon_index].geometry
+        current_points = frame[
+            (frame["element"].astype(str).str.upper() == "PH")
+            & (frame.get("crop", pd.Series("", index=frame.index)).astype(str).str.strip() == target_crop)
+            & (frame.get("depth", pd.Series("", index=frame.index)).astype(str) == depth)
+            & (pd.to_numeric(frame.get("polygon_index", pd.Series(-1, index=frame.index)), errors="coerce") == polygon_index)
+        ].copy()
+        current_points["value_numeric"] = pd.to_numeric(current_points["value"], errors="coerce")
+        historical_target = historical_target[
+            (historical_target["depth"].astype(str) == depth)
+            & (pd.to_numeric(historical_target.get("polygon_index", pd.Series(-1, index=historical_target.index)), errors="coerce") == polygon_index)
+        ].copy()
+        historical_target["value_numeric"] = pd.to_numeric(historical_target["PH"], errors="coerce")
+        historical_target = historical_target.dropna(subset=["value_numeric", "longitude", "latitude"])
+        if current_points.empty or historical_target.empty:
             continue
-        distances = haversine_vector(target_lon, target_lat, candidates["longitude"].to_numpy(dtype=float), candidates["latitude"].to_numpy(dtype=float))
-        regional = candidates.loc[distances <= float(radius_m)].copy()
-        if regional.empty:
+        cache_key = (polygon_index, target_crop, depth, previous_year, "PH")
+        centers_current, values_current = surface(current_points, geometry, (polygon_index, target_crop, depth, int(CURRENT_YEAR), "PH"))
+        centers_previous, values_previous = surface(historical_target, geometry, cache_key)
+        if len(centers_current) == 0 or len(centers_previous) == 0:
             continue
-        if element.upper() == "PH":
-            regional["band"] = regional["value_numeric"].map(lambda value: ph_rate_band(value)[0] if ph_rate_band(value) else np.nan)
-            regional = regional.dropna(subset=["band"])
-            current_band = ph_rate_band(current_value)
-            if regional.empty or current_band is None:
-                continue
-            counts = regional["band"].astype(int).value_counts()
-            reference_band = int(counts.index[0])
-            reference_rate = float(PH_RATE_BANDS[reference_band][2])
-            band_difference = abs(current_band[0] - reference_band)
-            frame.at[index, "cycle_reference_band"] = f"faixa {reference_band + 1}: {PH_RATE_BANDS[reference_band][0]:g}–{PH_RATE_BANDS[reference_band][1]:g}"
-            frame.at[index, "cycle_reference_rate"] = reference_rate
-            frame.at[index, "cycle_change_percent"] = float(abs(current_band[1] - reference_rate))
-            if band_difference > 1:
-                frame.at[index, "cycle_change_status"] = f"pH regional: {current_band[2]} ({current_band[1]:g}%) vs faixa modal anterior ({reference_rate:g}%); diferença de {band_difference} faixas"
-        else:
-            nearest = regional.iloc[int(np.argmin(haversine_vector(target_lon, target_lat, regional["longitude"].to_numpy(dtype=float), regional["latitude"].to_numpy(dtype=float))))]
-            previous_value = float(nearest["value_numeric"])
-            delta = float(current_value - previous_value)
-            change_percent = np.inf if previous_value == 0 and delta != 0 else (0.0 if previous_value == 0 else abs(delta) / abs(previous_value))
-            frame.at[index, "cycle_delta"] = delta
-            frame.at[index, "cycle_change_percent"] = change_percent
-            frame.at[index, "cycle_reference_value"] = previous_value
-            if change_percent > TWO_CYCLE_CHANGE_THRESHOLD:
-                frame.at[index, "cycle_change_status"] = f"diferença ponto a ponto: {change_percent * 100:g}% (limite: 15%)"
+        nearest = int(np.argmin(haversine_vector(float(target["longitude"]), float(target["latitude"]), centers_current[:, 0], centers_current[:, 1])))
+        current_grid_value = values_current[nearest]
+        previous_grid_value = values_previous[nearest] if nearest < len(values_previous) else np.nan
+        if pd.isna(current_grid_value) or pd.isna(previous_grid_value):
+            continue
+        delta = float(current_grid_value - previous_grid_value)
+        frame.at[index, "cycle_delta"] = delta
+        frame.at[index, "cycle_grid_current"] = float(current_grid_value)
+        frame.at[index, "cycle_grid_reference"] = float(previous_grid_value)
+        frame.at[index, "cycle_reference_value"] = float(previous_grid_value)
+        if abs(delta) > TWO_CYCLE_PH_DELTA_THRESHOLD:
+            frame.at[index, "cycle_change_status"] = f"pH na grade: {current_grid_value:.2f} − {previous_grid_value:.2f} = {delta:+.2f}; limite ±0,7"
     return frame
 
 
-def apply_cycle_rules(result: pd.DataFrame, cycle_current: int, radius_m: float = MAX_DISTANCE_M, reference_sample: pd.DataFrame | None = None) -> pd.DataFrame:
+def apply_cycle_rules(result: pd.DataFrame, cycle_current: int, radius_m: float = MAX_DISTANCE_M, reference_sample: pd.DataFrame | None = None, polygons: list[PolygonRecord] | None = None) -> pd.DataFrame:
     """Aplica regras de Ca/Mg e a regra adequada ao número de ciclos."""
     frame = result.copy()
     mode, _ = cycle_rule_mode(cycle_current)
@@ -656,7 +679,7 @@ def apply_cycle_rules(result: pd.DataFrame, cycle_current: int, radius_m: float 
     if cycle_current <= 2:
         frame = apply_ca_mg_rule(frame)
         if cycle_current == 2 and reference_sample is not None:
-            frame = apply_two_cycle_spatial_rule(frame, reference_sample, radius_m)
+            frame = apply_two_cycle_spatial_rule(frame, reference_sample, radius_m, polygons=polygons)
         else:
             frame = apply_quartile_values_rule(frame, radius_m)
         ca_alert = frame["ca_mg_status"].astype(str).ne("")
@@ -1318,7 +1341,7 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
     result["reg_rule"] = result["reg_rule"].fillna(f"Regressão não calculada; mínimo={MIN_REGRESSION_CYCLES} ciclos; raio={radius_m:g} m")
     result["final_status"] = result.apply(combine_detection, axis=1)
     result = apply_ph_smp_validation(result)
-    result = apply_cycle_rules(result, cycle_current, radius_m, reference_sample=sample)
+    result = apply_cycle_rules(result, cycle_current, radius_m, reference_sample=sample, polygons=polygons)
     result["final_status"] = result.apply(combine_detection, axis=1)
     result["display_status"] = result.apply(display_classification, axis=1)
     client_name = shp_producer or (str(result.client.dropna().iloc[0]) if not result.empty and result.client.notna().any() else "Sem cliente")
