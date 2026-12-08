@@ -923,6 +923,10 @@ def run_spatial_lof(sample: pd.DataFrame, elements: list[str], radius_m: float, 
 def combine_detection(row):
     # Os dois critérios precisam apontar a mesma anomalia para confirmar um
     # outlier. A interface exibe somente essa confirmação simultânea.
+    # pH acima do SMP é uma anomalia química própria e não deve ser contado
+    # nem exibido como outlier temporal/estatístico.
+    if row.get("ph_smp_status") == "anomalia: pH > SMP":
+        return "anomalia química"
     ml_outlier = row.get("ml_status") == "anomalia espacial"
     regression_outlier = row.get("reg_status") == "anomalia temporal"
     criteria_count = sum((ml_outlier, regression_outlier))
@@ -1030,29 +1034,44 @@ def apply_ph_smp_validation(result: pd.DataFrame) -> pd.DataFrame:
     frame["ph_smp_status"] = ""
     if frame.empty or "element" not in frame.columns:
         return frame
-    if "sample_index" not in frame.columns:
+    if "sample_index" not in frame.columns or frame["sample_index"].isna().all():
         frame["sample_index"] = frame.get("source_row", pd.Series(frame.index, index=frame.index))
     normalized = frame["element"].astype(str).str.strip().str.upper()
     ph_rows = frame[normalized == "PH"]
     smp_rows = frame[normalized == "SMP"]
     if ph_rows.empty or smp_rows.empty:
         return frame
-    smp_by_point = pd.to_numeric(smp_rows.set_index("sample_index")["value"], errors="coerce")
+    # Resultados persistidos podem serializar o índice como inteiro, float ou
+    # texto. A chave textual normalizada evita perder o pareamento PH/SMP na
+    # reidratação e deixar o ponto com o status histórico antigo.
+    numeric_point_keys = pd.to_numeric(frame["sample_index"], errors="coerce")
+    frame["_ph_smp_point_key"] = frame["sample_index"].astype(str).str.strip()
+    frame.loc[numeric_point_keys.notna(), "_ph_smp_point_key"] = numeric_point_keys[numeric_point_keys.notna()].map(lambda value: str(int(value)))
+    ph_rows = frame[normalized == "PH"]
+    smp_rows = frame[normalized == "SMP"]
+    smp_by_point = pd.to_numeric(smp_rows.set_index("_ph_smp_point_key")["value"], errors="coerce")
     if isinstance(smp_by_point, pd.DataFrame):
         smp_by_point = smp_by_point.iloc[:, 0]
     smp_by_point = smp_by_point.groupby(level=0).first()
     for index, row in ph_rows.iterrows():
-        smp_value = smp_by_point.get(row["sample_index"], np.nan)
+        point_key = str(row["sample_index"]).strip()
+        numeric_point_key = pd.to_numeric(pd.Series([row["sample_index"]]), errors="coerce").iloc[0]
+        if pd.notna(numeric_point_key):
+            point_key = str(int(numeric_point_key))
+        smp_value = smp_by_point.get(point_key, np.nan)
         ph_value = pd.to_numeric(pd.Series([row["value"]]), errors="coerce").iloc[0]
         if pd.notna(ph_value) and pd.notna(smp_value) and ph_value > smp_value:
             frame.at[index, "ph_smp_status"] = "anomalia: pH > SMP"
+    frame = frame.drop(columns=["_ph_smp_point_key"], errors="ignore")
     return frame
 
 
 def display_classification(row: pd.Series) -> str:
     """Converte o status interno para o rótulo correto da tabela."""
     if row.get("ph_smp_status") == "anomalia: pH > SMP":
-        return "anomalia (pH > SMP)"
+        return "anomalia química (pH > SMP)"
+    if row.get("final_status") == "anomalia química":
+        return "anomalia química"
     if row.get("final_status") == "outlier confirmado":
         return "outlier"
     if row.get("final_status") == "atenção":
@@ -1062,6 +1081,13 @@ def display_classification(row: pd.Series) -> str:
     if row.get("final_status") in {"anomalia temporal", "anomalia espacial"}:
         return "anomalia"
     return "normal"
+
+
+def visual_status(row: pd.Series) -> str:
+    """Status usado exclusivamente para desenhar pontos e marcadores."""
+    if row.get("ph_smp_status") == "anomalia: pH > SMP":
+        return "anomalia química"
+    return str(row.get("final_status", row.get("status", "normal")))
 
 
 def select_evidence(result: pd.DataFrame) -> pd.DataFrame:
@@ -1085,7 +1111,7 @@ def select_table_alerts(result: pd.DataFrame) -> pd.DataFrame:
     if result.empty:
         return result.copy()
     visible_statuses = {
-        "atenção", "outlier confirmado", "outlier estatístico",
+        "atenção", "outlier confirmado", "outlier estatístico", "anomalia química",
         "anomalia temporal", "anomalia espacial", "outlier",
     }
     status = result.get("final_status", pd.Series(index=result.index, dtype=object)).astype(str)
@@ -1303,11 +1329,11 @@ def normalise_result_frame(result: pd.DataFrame, radius_m: float = MAX_DISTANCE_
             frame[column] = default
         elif column in {"ml_status", "ml_rule", "reg_status", "reg_rule"}:
             frame[column] = frame[column].fillna(default)
-    if "final_status" not in frame.columns:
-        frame["final_status"] = frame.apply(combine_detection, axis=1)
-    else:
-        frame["final_status"] = frame["final_status"].fillna(frame.apply(combine_detection, axis=1))
     frame = apply_ph_smp_validation(frame)
+    # Recalcula sempre o status ao reidratar resultados antigos. Isso evita
+    # preservar "outlier confirmado" de uma análise persistida anterior
+    # quando a regra pH>SMP agora deve ser exibida como anomalia química.
+    frame["final_status"] = frame.apply(combine_detection, axis=1)
     frame["display_status"] = frame.apply(display_classification, axis=1)
     return frame
 
@@ -1617,8 +1643,10 @@ def current_year_axis_domain(result: pd.DataFrame, element: str, depth: str) -> 
 
 def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = None, element_name: str | None = None) -> None:
     """Renderiza dispersão em SVG, sem Altair, Plotly ou dependências de gráfico."""
-    visible_statuses = {"atenção", "outlier confirmado", "outlier estatístico", "anomalia temporal", "anomalia espacial", "outlier"}
-    points = result[result.get("final_status", pd.Series(index=result.index, dtype=object)).isin(visible_statuses)].dropna(subset=["source_row", "value"]).copy()
+    visible_statuses = {"atenção", "outlier confirmado", "outlier estatístico", "anomalia química", "anomalia temporal", "anomalia espacial", "outlier"}
+    points = result.copy()
+    points["_visual_status"] = points.apply(visual_status, axis=1)
+    points = points[points["_visual_status"].isin(visible_statuses)].dropna(subset=["source_row", "value"]).copy()
     if points.empty:
         return
     width, height = 1100, 250
@@ -1687,11 +1715,11 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
         if step < 1:
             return f"{value:.2f}".rstrip("0").rstrip(".")
         return f"{value:.0f}"
-    colors = {"outlier confirmado": "#c94b35", "outlier estatístico": "#d8793e", "anomalia temporal": "#bd6b37", "anomalia espacial": "#7656a8", "outlier": "#d8793e", "atenção": "#b79b43", "normal": "#487c80"}
+    colors = {"outlier confirmado": "#c94b35", "outlier estatístico": "#d8793e", "anomalia química": "#2d7f83", "anomalia temporal": "#bd6b37", "anomalia espacial": "#7656a8", "outlier": "#d8793e", "atenção": "#b79b43", "normal": "#487c80"}
     circles = []
     tooltips = []
     for point_index, ((_, row), x, y) in enumerate(zip(points.iterrows(), x_values, y_values)):
-        status = str(row.get("final_status", row.get("status", "normal"))); color = colors.get(status, "#487c80")
+        status = str(row.get("_visual_status", visual_status(row))); color = colors.get(status, "#487c80")
         px, py = sx(x), sy(y)
         # Mantém o cartão branco acima do marcador, liberando a área de dados
         # para inspeção sem cobrir o próprio ponto.
@@ -1726,7 +1754,7 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
             grid_parts.append(f'<text x="{center_x:.1f}" y="{label_y}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="9" font-weight="600" fill="#6f7c76">{label}</text>')
     grid = "".join(region_backgrounds) + "".join(grid_parts)
     axis_labels = f'<text x="{left - 52}" y="{top + (height - top - bottom) / 2:.1f}" text-anchor="middle" transform="rotate(-90 {left - 52} {top + (height - top - bottom) / 2:.1f})" font-family="IBM Plex Mono, monospace" font-size="9" fill="#6f7c76">valor</text><text x="{left + (width - left - right) / 2:.1f}" y="{height - 7}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="9" fill="#6f7c76">pontos por lavoura</text>'
-    legend = '<g font-family="IBM Plex Mono, monospace" font-size="9"><circle cx="13" cy="92" r="4" fill="#b79b43"/><text x="23" y="95" fill="#6f7c76">atenção</text><circle cx="13" cy="112" r="4" fill="#d8793e"/><text x="23" y="115" fill="#6f7c76">outlier 2026</text><circle cx="13" cy="132" r="4" fill="#7656a8"/><text x="23" y="135" fill="#6f7c76">anomalia</text></g>'
+    legend = '<g font-family="IBM Plex Mono, monospace" font-size="9"><circle cx="13" cy="92" r="4" fill="#b79b43"/><text x="23" y="95" fill="#6f7c76">atenção</text><circle cx="13" cy="112" r="4" fill="#d8793e"/><text x="23" y="115" fill="#6f7c76">outlier 2026</text><circle cx="13" cy="132" r="4" fill="#2d7f83"/><text x="23" y="135" fill="#6f7c76">anomalia química</text><circle cx="13" cy="152" r="4" fill="#7656a8"/><text x="23" y="155" fill="#6f7c76">anomalia espacial/temporal</text></g>'
     hover_rules = "".join(f".outlieria-svg:has(.point-{index}:hover) .tooltip-{index}{{opacity:1}}" for index in range(len(circles)))
     st.markdown(f'<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px"><svg class="outlieria-svg" viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Gráfico de dispersão com valores nos eixos"><style>.point-tooltip{{opacity:0;pointer-events:none;transition:opacity .12s;isolation:isolate;z-index:100}}{hover_rules}</style>{grid}<line x1="{left}" x2="{left}" y1="{top}" y2="{height-bottom}" stroke="#aeb8ad"/><line x1="{left}" x2="{width-right}" y1="{height-bottom}" y2="{height-bottom}" stroke="#aeb8ad"/>{axis_labels}{"".join(circles)}<g class="outlieria-tooltips">{"".join(tooltips)}</g>{legend}</svg></div>', unsafe_allow_html=True)
 
@@ -1783,11 +1811,13 @@ def render_confirmed_outlier_bars(result: pd.DataFrame) -> None:
 
 def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | None = None, zoom: float = 1.0) -> None:
     """Renderiza um mapa navegável com satélite Esri, limite SHP e pontos."""
-    visible_statuses = {"atenção", "outlier confirmado", "outlier estatístico", "anomalia temporal", "anomalia espacial", "outlier"}
+    visible_statuses = {"atenção", "outlier confirmado", "outlier estatístico", "anomalia química", "anomalia temporal", "anomalia espacial", "outlier"}
     required = {"longitude", "latitude", "value"}
     if not required.issubset(result.columns):
         return
-    points = result[result.get("final_status", pd.Series(index=result.index, dtype=object)).isin(visible_statuses)].copy()
+    points = result.copy()
+    points["_visual_status"] = points.apply(visual_status, axis=1)
+    points = points[points["_visual_status"].isin(visible_statuses)].copy()
     points["longitude"] = pd.to_numeric(points["longitude"], errors="coerce")
     points["latitude"] = pd.to_numeric(points["latitude"], errors="coerce")
     points["value"] = pd.to_numeric(points["value"], errors="coerce")
@@ -1810,7 +1840,7 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
             "lat": float(row["latitude"]),
             "lon": float(row["longitude"]),
             "value": float(row["value"]),
-            "status": str(row.get("final_status", "normal")),
+            "status": str(row.get("_visual_status", visual_status(row))),
             "point_id": str(row.get("point_id", row.get("source_row", ""))),
             "crop": str(row.get("graph_crop", row.get("crop", ""))),
         }
@@ -1834,7 +1864,7 @@ def render_spatial_map(result: pd.DataFrame, polygons: list[PolygonRecord] | Non
   }}).addTo(map);
   const boundaryBounds = L.latLngBounds([]);
   const pointBounds = L.latLngBounds([]);
-  const colors = {{'atenção':'#d8b34b','outlier confirmado':'#d94b3f','outlier estatístico':'#e27b3f','anomalia temporal':'#bd6b37','anomalia espacial':'#8a69ba','outlier':'#e27b3f'}};
+  const colors = {{'atenção':'#d8b34b','outlier confirmado':'#d94b3f','outlier estatístico':'#e27b3f','anomalia química':'#2d7f83','anomalia temporal':'#bd6b37','anomalia espacial':'#8a69ba','outlier':'#e27b3f'}};
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>'"]/g, ch => ({{'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}}[ch]));
   data.polygons.forEach((ring) => {{
     const latlngs = ring.map(([lon, lat]) => [lat, lon]);
@@ -2182,6 +2212,7 @@ def main():
         if "final_status" not in result.columns:
             result["final_status"] = result.apply(combine_detection, axis=1)
         result = apply_ph_smp_validation(result)
+        result["final_status"] = result.apply(combine_detection, axis=1)
         result["display_status"] = result.apply(display_classification, axis=1)
         element_order = []
         for analysis in st.session_state.analyses:
@@ -2224,7 +2255,7 @@ def main():
         if detailed_result.empty:
             st.info("Cliente e fazenda carregados do banco. Esta fonte possui apenas o resumo da análise; não há resultados detalhados por ponto persistidos para exibir.")
             return
-        result = result.copy(); result["status_label"] = result.final_status.map({"outlier confirmado":"outlier confirmado", "outlier estatístico":"outlier estatístico", "anomalia temporal":"anomalia temporal", "anomalia espacial":"anomalia espacial", "atenção":"atenção", "normal":"padrão"})
+        result = result.copy(); result["status_label"] = result.final_status.map({"outlier confirmado":"outlier confirmado", "outlier estatístico":"outlier estatístico", "anomalia química":"anomalia química", "anomalia temporal":"anomalia temporal", "anomalia espacial":"anomalia espacial", "atenção":"atenção", "normal":"padrão"})
         matching_analyses = [
             analysis for analysis in st.session_state.analyses
             if str(analysis.get("client_name", "")) == selected_client
