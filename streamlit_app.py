@@ -1643,7 +1643,7 @@ def current_year_axis_domain(result: pd.DataFrame, element: str, depth: str) -> 
 
 def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = None, element_name: str | None = None) -> None:
     """Renderiza dispersão em SVG, sem Altair, Plotly ou dependências de gráfico."""
-    visible_statuses = {"atenção", "outlier confirmado", "outlier estatístico", "anomalia química", "anomalia temporal", "anomalia espacial", "outlier"}
+    visible_statuses = {"atenção", "outlier confirmado", "outlier estatístico", "anomalia química", "outlier"}
     points = result.copy()
     points["_visual_status"] = points.apply(visual_status, axis=1)
     points = points[points["_visual_status"].isin(visible_statuses)].dropna(subset=["source_row", "value"]).copy()
@@ -1715,7 +1715,7 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
         if step < 1:
             return f"{value:.2f}".rstrip("0").rstrip(".")
         return f"{value:.0f}"
-    colors = {"outlier confirmado": "#c94b35", "outlier estatístico": "#d8793e", "anomalia química": "#2d7f83", "anomalia temporal": "#bd6b37", "anomalia espacial": "#7656a8", "outlier": "#d8793e", "atenção": "#b79b43", "normal": "#487c80"}
+    colors = {"outlier confirmado": "#c94b35", "outlier estatístico": "#d8793e", "anomalia química": "#2d7f83", "outlier": "#d8793e", "atenção": "#b79b43", "normal": "#487c80"}
     circles = []
     tooltips = []
     for point_index, ((_, row), x, y) in enumerate(zip(points.iterrows(), x_values, y_values)):
@@ -1754,7 +1754,7 @@ def render_scatter(result: pd.DataFrame, y_domain: tuple[float, float] | None = 
             grid_parts.append(f'<text x="{center_x:.1f}" y="{label_y}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="9" font-weight="600" fill="#6f7c76">{label}</text>')
     grid = "".join(region_backgrounds) + "".join(grid_parts)
     axis_labels = f'<text x="{left - 52}" y="{top + (height - top - bottom) / 2:.1f}" text-anchor="middle" transform="rotate(-90 {left - 52} {top + (height - top - bottom) / 2:.1f})" font-family="IBM Plex Mono, monospace" font-size="9" fill="#6f7c76">valor</text><text x="{left + (width - left - right) / 2:.1f}" y="{height - 7}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="9" fill="#6f7c76">pontos por lavoura</text>'
-    legend = '<g font-family="IBM Plex Mono, monospace" font-size="9"><circle cx="13" cy="92" r="4" fill="#b79b43"/><text x="23" y="95" fill="#6f7c76">atenção</text><circle cx="13" cy="112" r="4" fill="#d8793e"/><text x="23" y="115" fill="#6f7c76">outlier 2026</text><circle cx="13" cy="132" r="4" fill="#2d7f83"/><text x="23" y="135" fill="#6f7c76">anomalia química</text><circle cx="13" cy="152" r="4" fill="#7656a8"/><text x="23" y="155" fill="#6f7c76">anomalia espacial</text></g>'
+    legend = '<g font-family="IBM Plex Mono, monospace" font-size="9"><circle cx="13" cy="92" r="4" fill="#b79b43"/><text x="23" y="95" fill="#6f7c76">atenção</text><circle cx="13" cy="112" r="4" fill="#d8793e"/><text x="23" y="115" fill="#6f7c76">outlier 2026</text><circle cx="13" cy="132" r="4" fill="#2d7f83"/><text x="23" y="135" fill="#6f7c76">anomalia química</text></g>'
     hover_rules = "".join(f".outlieria-svg:has(.point-{index}:hover) .tooltip-{index}{{opacity:1}}" for index in range(len(circles)))
     st.markdown(f'<div style="background:#fffdf8;border:1px solid #dce1d1;border-radius:10px;padding:4px 8px"><svg class="outlieria-svg" viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="Gráfico de dispersão com valores nos eixos"><style>.point-tooltip{{opacity:0;pointer-events:none;transition:opacity .12s;isolation:isolate;z-index:100}}{hover_rules}</style>{grid}<line x1="{left}" x2="{left}" y1="{top}" y2="{height-bottom}" stroke="#aeb8ad"/><line x1="{left}" x2="{width-right}" y1="{height-bottom}" y2="{height-bottom}" stroke="#aeb8ad"/>{axis_labels}{"".join(circles)}<g class="outlieria-tooltips">{"".join(tooltips)}</g>{legend}</svg></div>', unsafe_allow_html=True)
 
