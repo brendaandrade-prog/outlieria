@@ -254,6 +254,18 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertIn("mínimo de 3 vizinhos", third_cycle["details"])
         self.assertIn("450 m", third_cycle["details"])
 
+    def test_ph_above_smp_is_anomalia_quimica_after_two_cycles(self):
+        result = pd.DataFrame([
+            {"sample_index": "13.0", "element": "PH", "value": 6.1, "final_status": "normal", "rule_status": "", "source_row": 15},
+            {"sample_index": 13, "element": "SMP", "value": 5.8, "final_status": "normal", "rule_status": "", "source_row": 15},
+        ])
+        result = app.apply_cycle_rules(result, 3)
+        result["final_status"] = result.apply(app.combine_detection, axis=1)
+        ph = result[result["element"] == "PH"].iloc[0]
+        self.assertEqual(ph["ph_smp_status"], "anomalia: pH > SMP")
+        self.assertEqual(ph["final_status"], "anomalia química")
+        self.assertEqual(app.visual_status(ph), "anomalia química")
+
     def test_analysis_cycle_current_reads_persisted_result_when_metadata_is_missing(self):
         result = pd.DataFrame([{"cycle_current": 3}])
         self.assertEqual(app.analysis_cycle_current({"result": result}), 3)

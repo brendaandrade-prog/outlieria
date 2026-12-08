@@ -698,12 +698,15 @@ def apply_two_cycle_spatial_rule(
 
 
 def apply_cycle_rules(result: pd.DataFrame, cycle_current: int, radius_m: float = MAX_DISTANCE_M, reference_sample: pd.DataFrame | None = None, polygons: list[PolygonRecord] | None = None) -> pd.DataFrame:
-    """Aplica regras de Ca/Mg e a regra adequada ao número de ciclos."""
+    """Aplica regras de Ca/Mg, pH/SMP e a regra adequada ao número de ciclos."""
     frame = result.copy()
     mode, _ = cycle_rule_mode(cycle_current)
     frame["cycle_current"] = int(cycle_current)
     frame["cycle_rule_mode"] = mode
     frame["rule_status"] = ""
+    # pH>SMP é uma validação química independente e permanece ativa também
+    # para clientes com mais de dois ciclos, antes do LOF/regressão.
+    frame = apply_ph_smp_validation(frame)
     frame["extreme_status"] = ""
     if cycle_current <= 2:
         frame = apply_ca_mg_rule(frame)
