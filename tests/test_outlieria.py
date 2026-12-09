@@ -240,13 +240,13 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertNotIn("LOF", app.cycle_rule_mode(3)[1])
         self.assertIn("grade espacial 10×10", app.cycle_rule_mode(3)[1])
         self.assertIn("buffer fixo de 150 m", app.cycle_rule_mode(3)[1])
-        self.assertIn("diferença entre ciclos ±0,7", app.cycle_rule_mode(3)[1])
+        self.assertIn("diferença entre ciclos ±0,9", app.cycle_rule_mode(3)[1])
 
     def test_cycle_rule_card_reflects_the_informed_cycle(self):
         first_cycle = app.cycle_rule_card(1, 300)
         third_cycle = app.cycle_rule_card(3, 450)
         self.assertEqual(first_cycle["label"], "1º ciclo")
-        expected_summary = "pH/SMP + grade espacial 10×10 + buffer fixo de 150 m + diferença entre ciclos ±0,7"
+        expected_summary = "pH/SMP + grade espacial 10×10 + buffer fixo de 150 m + diferença entre ciclos ±0,9"
         self.assertEqual(first_cycle["summary"], expected_summary)
         self.assertIn("somente pH/SMP", first_cycle["details"])
         self.assertIn("Buffer fixo: 150 m", first_cycle["details"])
@@ -259,7 +259,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
 
     def test_ph_cycle_buffer_and_delta_are_fixed_for_the_test(self):
         self.assertEqual(app.TWO_CYCLE_BUFFER_M, 150.0)
-        self.assertEqual(app.TWO_CYCLE_PH_DELTA_THRESHOLD, 0.7)
+        self.assertEqual(app.TWO_CYCLE_PH_DELTA_THRESHOLD, 0.9)
 
     def test_ph_above_smp_is_anomalia_quimica_after_two_cycles(self):
         result = pd.DataFrame([
@@ -304,21 +304,39 @@ class OutlieriaSpatialTests(unittest.TestCase):
         ])
         boundary = Polygon([(-50.002, -20.002), (-49.998, -20.002), (-49.998, -19.998), (-50.002, -19.998)])
         checked = app.apply_cycle_rules(current, 2, radius_m=200, reference_sample=historical, polygons=[app.PolygonRecord(boundary, 1.0)])
-        self.assertTrue(checked["cycle_change_status"].astype(str).str.contains("limite ±0,7").all())
-        self.assertTrue((checked["cycle_delta"] > 0.7).all())
+        self.assertTrue(checked["cycle_change_status"].astype(str).str.contains("limite ±0,9").all())
+        self.assertTrue((checked["cycle_delta"] > 0.9).all())
         self.assertTrue((checked["rule_status"] == "outlier").all())
 
     def test_cycle_two_falls_back_to_buffer_at_target_point_when_grid_cell_is_empty(self):
         current = pd.DataFrame([
-            {"sample_index": 1, "crop": "L02a", "polygon_index": 0, "element": "PH", "depth": "0-10 cm", "value": 5.4, "longitude": -50.001, "latitude": -20.001},
+            {"sample_index": 1, "crop": "L02a", "polygon_index": 0, "element": "PH", "depth": "0-10 cm", "value": 5.3, "longitude": -50.001, "latitude": -20.001},
         ])
         historical = pd.DataFrame([
             {"year": 2023, "crop": "L02a", "polygon_index": 0, "depth": "0-10 cm", "PH": 6.3, "longitude": -50.001, "latitude": -20.001},
         ])
         boundary = Polygon([(-50.01, -20.01), (-49.99, -20.01), (-49.99, -19.99), (-50.01, -19.99)])
         checked = app.apply_cycle_rules(current, 2, radius_m=200, reference_sample=historical, polygons=[app.PolygonRecord(boundary, 1.0)])
-        self.assertAlmostEqual(float(checked.loc[0, "cycle_delta"]), -0.9, places=6)
-        self.assertIn("limite ±0,7", checked.loc[0, "cycle_change_status"])
+        self.assertAlmostEqual(float(checked.loc[0, "cycle_delta"]), -1.0, places=6)
+        self.assertIn("limite ±0,9", checked.loc[0, "cycle_change_status"])
+        self.assertEqual(checked.loc[0, "rule_status"], "outlier")
+
+    def test_cycle_comparison_averages_overlapping_buffers_and_checks_all_previous_years(self):
+        current = pd.DataFrame([
+            {"sample_index": 1, "crop": "L04", "polygon_index": 0, "element": "PH", "depth": "0-10 cm", "value": 6.0, "longitude": -50.0000, "latitude": -20.0000},
+        ])
+        historical = pd.DataFrame([
+            {"year": 2023, "crop": "L04", "polygon_index": 0, "depth": "0-10 cm", "PH": 4.0, "longitude": -50.0000, "latitude": -20.0000},
+            {"year": 2023, "crop": "L04", "polygon_index": 0, "depth": "0-10 cm", "PH": 6.0, "longitude": -50.0005, "latitude": -20.0000},
+            {"year": 2025, "crop": "L04", "polygon_index": 0, "depth": "0-10 cm", "PH": 5.8, "longitude": -50.0000, "latitude": -20.0000},
+        ])
+        boundary = Polygon([(-50.002, -20.002), (-49.998, -20.002), (-49.998, -19.998), (-50.002, -19.998)])
+        checked = app.apply_cycle_rules(current, 3, reference_sample=historical, polygons=[app.PolygonRecord(boundary, 1.0)])
+        self.assertAlmostEqual(float(checked.loc[0, "cycle_grid_current"]), 6.0, places=6)
+        self.assertAlmostEqual(float(checked.loc[0, "cycle_grid_reference"]), 5.0, places=6)
+        self.assertAlmostEqual(float(checked.loc[0, "cycle_delta"]), 1.0, places=6)
+        self.assertIn("2023", checked.loc[0, "cycle_change_status"])
+        self.assertIn("2025", checked.loc[0, "cycle_change_status"])
         self.assertEqual(checked.loc[0, "rule_status"], "outlier")
 
     def test_cycle_three_applies_ph_grid_and_fixed_buffer(self):
@@ -332,7 +350,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
         ])
         boundary = Polygon([(-50.002, -20.002), (-49.997, -20.002), (-49.997, -19.998), (-50.002, -19.998)])
         checked = app.apply_cycle_rules(current, 3, radius_m=450, reference_sample=historical, polygons=[app.PolygonRecord(boundary, 1.0)])
-        self.assertTrue((checked["cycle_change_status"].astype(str).str.contains("limite ±0,7")).all())
+        self.assertTrue((checked["cycle_change_status"].astype(str).str.contains("limite ±0,9")).all())
         self.assertTrue((checked["cycle_buffer_m"] == 150).all())
         self.assertTrue((checked["rule_status"] == "outlier").all())
 

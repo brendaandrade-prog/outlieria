@@ -59,7 +59,7 @@ ATTENTION_MARGIN = 0.0
 MIN_LOF_NEIGHBORS = 3
 TWO_CYCLE_GRID_SIZE = 10
 TWO_CYCLE_BUFFER_M = 150.0
-TWO_CYCLE_PH_DELTA_THRESHOLD = 0.7
+TWO_CYCLE_PH_DELTA_THRESHOLD = 0.9
 MIN_REGRESSION_CYCLES = 3
 AUTH_USERNAME = "brenda"
 AUTH_PASSWORD_SHA256 = "28f1a40fbf66bd178682110e4842f5d05b83fa0dc6819e7fa3a3246e157cd983"
@@ -425,7 +425,7 @@ def classify(sample: pd.DataFrame, elements: list[str], radius_m: float = MAX_DI
 def cycle_rule_mode(cycle_current: int) -> tuple[str, list[str]]:
     """Define a faixa e a sequência de regras a partir do ciclo informado."""
     label = "1 ciclo" if cycle_current <= 1 else ("2 ciclos" if cycle_current == 2 else "a partir de 3 ciclos")
-    return label, ["pH/SMP", "grade espacial 10×10", "buffer fixo de 150 m", "diferença entre ciclos ±0,7"]
+    return label, ["pH/SMP", "grade espacial 10×10", "buffer fixo de 150 m", "diferença entre ciclos ±0,9"]
 
 
 def analysis_cycle_current(analysis: dict[str, object]) -> int:
@@ -456,7 +456,7 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
             f"<p><strong>Ativas:</strong> somente pH/SMP e comparação espacial de pH.</p>"
             f"<ul><li><strong>pH/SMP:</strong> validação química de pH acima do SMP.</li>"
             f"<li><strong>Grade:</strong> limite do SHP dividido em 10×10 células.</li>"
-            f"<li><strong>Comparação:</strong> diferença absoluta maior que 0,7 entre ciclos.</li></ul>"
+            f"<li><strong>Comparação:</strong> diferença absoluta maior que 0,9 entre ciclos anteriores.</li></ul>"
             f"<p class='mono'>Buffer fixo: 150 m · LOF, regressão, Ca/Mg e quartis desativados para o teste.</p></div>"
         )
     else:
@@ -465,10 +465,11 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
             f"<h4>{cycle_label} · {mode}</h4>"
             f"<p><strong>Ativas:</strong> somente pH/SMP e comparação espacial de pH entre ciclos.</p>"
             f"<ul><li><strong>Grade:</strong> limite do SHP dividido em 10×10 células.</li>"
-            f"<li><strong>Buffer:</strong> 150 m para localizar o ponto histórico mais próximo.</li>"
-            f"<li><strong>Comparação:</strong> diferença absoluta de pH maior que 0,7 entre ciclos.</li>"
+            f"<li><strong>Buffer:</strong> 150 m; buffers sobrepostos usam a média dos pontos.</li>"
+            f"<li><strong>Comparação:</strong> o ciclo atual é comparado com todos os ciclos anteriores.</li>"
+            f"<li><strong>Limite:</strong> diferença absoluta de pH maior que 0,9.</li>"
             f"<li><strong>pH/SMP:</strong> validação química independente de pH acima do SMP.</li></ul>"
-            f"<p class='mono'>Comparação célula a célula · buffer fixo: 150 m · limite: ±0,7 pH · demais regras desativadas.</p></div>"
+            f"<p class='mono'>Grade 10×10 · buffer fixo: 150 m · limite: ±0,9 pH · demais regras desativadas.</p></div>"
         )
     return {
         "label": cycle_label,
@@ -568,12 +569,7 @@ def _buffer_grid_values(points: pd.DataFrame, centers: np.ndarray, element: str 
 
 
 def _buffer_value_at_point(points: pd.DataFrame, longitude: float, latitude: float, buffer_m: float | None = None) -> float:
-    """Retorna um único valor histórico correspondente ao ponto-alvo.
-
-    A grade/buffer localiza candidatos, mas não mistura valores. Primeiro é
-    priorizado o ponto praticamente coincidente; caso não exista, escolhe-se o
-    candidato mais próximo dentro de 150 m.
-    """
+    """Retorna o valor local, calculando a média quando buffers se sobrepõem."""
     if points.empty:
         return float("nan")
     distances = haversine_vector(
@@ -583,8 +579,8 @@ def _buffer_value_at_point(points: pd.DataFrame, longitude: float, latitude: flo
     eligible = np.flatnonzero(distances <= float(buffer_m if buffer_m is not None else TWO_CYCLE_BUFFER_M))
     if len(eligible) == 0:
         return float("nan")
-    nearest = eligible[int(np.argmin(distances[eligible]))]
-    return float(points.iloc[nearest]["value_numeric"])
+    values = pd.to_numeric(points.iloc[eligible]["value_numeric"], errors="coerce").dropna()
+    return float(values.mean()) if not values.empty else float("nan")
 
 
 def apply_two_cycle_spatial_rule(
@@ -593,12 +589,12 @@ def apply_two_cycle_spatial_rule(
     radius_m: float,
     polygons: list[PolygonRecord] | None = None,
 ) -> pd.DataFrame:
-    """Compara pH entre o ciclo atual e o histórico usando a grade 10×10.
+    """Compara o pH atual com todos os ciclos anteriores usando grade e buffers.
 
-    A grade organiza o espaço e o buffer fixo de 150 m localiza os candidatos,
-    sem misturar valores. O valor atual é o próprio ponto e o histórico é o
-    ponto mais próximo na mesma posição.
-    Diferença absoluta superior a 0,7 sinaliza o ponto.
+    Cada ano é organizado em uma grade 10×10. Dentro de cada buffer o valor do
+    ponto é mantido; onde dois ou mais buffers se encontram, usa-se a média dos
+    pontos. O ciclo atual é comparado com cada ano anterior disponível, e uma
+    diferença absoluta superior a 0,9 sinaliza o ponto.
     """
     frame = result.copy()
     frame["cycle_change_status"] = ""
@@ -637,8 +633,6 @@ def apply_two_cycle_spatial_rule(
             if same_crop.empty:
                 continue
             crop_historical = same_crop
-        previous_year = crop_historical["year"].astype(int).max()
-        historical_target = crop_historical[crop_historical["year"].astype(int) == previous_year].copy()
         depth = str(target.get("depth", ""))
         polygon_index = target.get("polygon_index", -1)
         try:
@@ -655,9 +649,9 @@ def apply_two_cycle_spatial_rule(
             & (pd.to_numeric(frame.get("polygon_index", pd.Series(-1, index=frame.index)), errors="coerce") == polygon_index)
         ].copy()
         current_points["value_numeric"] = pd.to_numeric(current_points["value"], errors="coerce")
-        historical_target = historical_target[
-            (historical_target["depth"].astype(str) == depth)
-            & (pd.to_numeric(historical_target.get("polygon_index", pd.Series(-1, index=historical_target.index)), errors="coerce") == polygon_index)
+        historical_target = crop_historical[
+            (crop_historical["depth"].astype(str) == depth)
+            & (pd.to_numeric(crop_historical.get("polygon_index", pd.Series(-1, index=crop_historical.index)), errors="coerce") == polygon_index)
         ].copy()
         historical_target["value_numeric"] = pd.to_numeric(historical_target["PH"], errors="coerce")
         historical_target = historical_target.dropna(subset=["value_numeric", "longitude", "latitude"])
@@ -665,33 +659,45 @@ def apply_two_cycle_spatial_rule(
             continue
         buffer_m = TWO_CYCLE_BUFFER_M
         frame.at[index, "cycle_buffer_m"] = buffer_m
-        cache_key = (polygon_index, target_crop, depth, previous_year, "PH", round(buffer_m, 6))
+        current_key = (polygon_index, target_crop, depth, int(CURRENT_YEAR), "PH", round(buffer_m, 6))
         centers_current, values_current = surface(
             current_points,
             geometry,
-            (polygon_index, target_crop, depth, int(CURRENT_YEAR), "PH", round(buffer_m, 6)),
+            current_key,
             buffer_m,
         )
-        centers_previous, values_previous = surface(historical_target, geometry, cache_key, buffer_m)
-        if len(centers_current) == 0 or len(centers_previous) == 0:
+        if len(centers_current) == 0:
             continue
         target_longitude = float(target["longitude"])
         target_latitude = float(target["latitude"])
-        nearest = int(np.argmin(haversine_vector(target_longitude, target_latitude, centers_current[:, 0], centers_current[:, 1])))
-        # The current value is never averaged: it is exactly the value of the
-        # current point. The historical value is one point only, selected by
-        # nearest distance inside the adaptive buffer.
-        current_grid_value = float(pd.to_numeric(pd.Series([target.get("value")]), errors="coerce").iloc[0])
-        previous_grid_value = _buffer_value_at_point(historical_target, target_longitude, target_latitude, buffer_m)
-        if pd.isna(current_grid_value) or pd.isna(previous_grid_value):
+        current_grid_value = _buffer_value_at_point(current_points, target_longitude, target_latitude, buffer_m)
+        if pd.isna(current_grid_value):
             continue
-        delta = float(current_grid_value - previous_grid_value)
+        comparisons = []
+        for previous_year in sorted(pd.to_numeric(historical_target["year"], errors="coerce").dropna().astype(int).unique()):
+            historical_year = historical_target[historical_target["year"].astype(int) == previous_year].copy()
+            if historical_year.empty:
+                continue
+            cache_key = (polygon_index, target_crop, depth, previous_year, "PH", round(buffer_m, 6))
+            centers_previous, values_previous = surface(historical_year, geometry, cache_key, buffer_m)
+            if len(centers_previous) == 0:
+                continue
+            previous_grid_value = _buffer_value_at_point(historical_year, target_longitude, target_latitude, buffer_m)
+            if pd.isna(previous_grid_value):
+                continue
+            delta = float(current_grid_value - previous_grid_value)
+            comparisons.append((previous_year, previous_grid_value, delta))
+        if not comparisons:
+            continue
+        max_comparison = max(comparisons, key=lambda item: abs(item[2]))
+        previous_year, previous_grid_value, delta = max_comparison
         frame.at[index, "cycle_delta"] = delta
         frame.at[index, "cycle_grid_current"] = float(current_grid_value)
         frame.at[index, "cycle_grid_reference"] = float(previous_grid_value)
         frame.at[index, "cycle_reference_value"] = float(previous_grid_value)
         if abs(delta) > TWO_CYCLE_PH_DELTA_THRESHOLD:
-            frame.at[index, "cycle_change_status"] = f"pH na grade: {current_grid_value:.2f} − {previous_grid_value:.2f} = {delta:+.2f}; limite ±0,7"
+            comparison_text = "; ".join(f"{year}: {value:.2f} ({change:+.2f})" for year, value, change in comparisons)
+            frame.at[index, "cycle_change_status"] = f"pH na grade: atual {current_grid_value:.2f}; comparações {comparison_text}; limite ±0,9"
     return frame
 
 
@@ -2064,7 +2070,7 @@ def main():
         st.caption("Modo de teste ativo: somente pH/SMP e comparação entre ciclos; LOF e regressão desativados.")
         cycle_mode, cycle_sequence = cycle_rule_mode(int(cycle_current))
         st.caption(f"Fluxo selecionado: {cycle_mode} · {' → '.join(cycle_sequence)}")
-        st.markdown("<p class='lead' style='font-size:12px'>O teste compara o pH entre ciclos na grade 10×10, usando buffer fixo de 150 m e limite de diferença absoluta de 0,7. A validação pH/SMP permanece independente; LOF, regressão, Ca/Mg e quartis ficam desativados. A consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
+        st.markdown("<p class='lead' style='font-size:12px'>O teste compara o pH atual com todos os ciclos anteriores na grade 10×10. Usa buffers fixos de 150 m, média nas áreas de sobreposição e limite de diferença absoluta de 0,9. A validação pH/SMP permanece independente; LOF, regressão, Ca/Mg e quartis ficam desativados. A consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
         available = bool(st.session_state.analyses)
         consolidated_data = export_consolidated([(a["result"], a["polygons"]) for a in st.session_state.analyses]) if available else b""
         with c5:
