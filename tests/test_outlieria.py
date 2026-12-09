@@ -239,26 +239,26 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertNotIn("regressão", app.cycle_rule_mode(3)[1])
         self.assertNotIn("LOF", app.cycle_rule_mode(3)[1])
         self.assertIn("grade espacial 10×10", app.cycle_rule_mode(3)[1])
-        self.assertIn("buffer fixo de 150 m", app.cycle_rule_mode(3)[1])
+        self.assertIn("buffer fixo de 100 m", app.cycle_rule_mode(3)[1])
         self.assertIn("diferença entre ciclos ±0,9", app.cycle_rule_mode(3)[1])
 
     def test_cycle_rule_card_reflects_the_informed_cycle(self):
         first_cycle = app.cycle_rule_card(1, 300)
         third_cycle = app.cycle_rule_card(3, 450)
         self.assertEqual(first_cycle["label"], "1º ciclo")
-        expected_summary = "pH/SMP + grade espacial 10×10 + buffer fixo de 150 m + diferença entre ciclos ±0,9"
+        expected_summary = "pH/SMP + grade espacial 10×10 + buffer fixo de 100 m + diferença entre ciclos ±0,9"
         self.assertEqual(first_cycle["summary"], expected_summary)
         self.assertIn("somente pH/SMP", first_cycle["details"])
-        self.assertIn("Buffer fixo: 150 m", first_cycle["details"])
+        self.assertIn("Buffer fixo: 100 m", first_cycle["details"])
         self.assertIn("LOF, regressão", first_cycle["details"])
         self.assertEqual(third_cycle["label"], "3º ciclo")
         self.assertEqual(third_cycle["summary"], expected_summary)
         self.assertIn("Buffer:", third_cycle["details"])
         self.assertNotIn("regressão", third_cycle["details"])
-        self.assertIn("150 m", third_cycle["details"])
+        self.assertIn("100 m", third_cycle["details"])
 
     def test_ph_cycle_buffer_and_delta_are_fixed_for_the_test(self):
-        self.assertEqual(app.TWO_CYCLE_BUFFER_M, 150.0)
+        self.assertEqual(app.TWO_CYCLE_BUFFER_M, 100.0)
         self.assertEqual(app.TWO_CYCLE_PH_DELTA_THRESHOLD, 0.9)
 
     def test_ph_above_smp_is_anomalia_quimica_after_two_cycles(self):
@@ -351,7 +351,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
         boundary = Polygon([(-50.002, -20.002), (-49.997, -20.002), (-49.997, -19.998), (-50.002, -19.998)])
         checked = app.apply_cycle_rules(current, 3, radius_m=450, reference_sample=historical, polygons=[app.PolygonRecord(boundary, 1.0)])
         self.assertTrue((checked["cycle_change_status"].astype(str).str.contains("limite ±0,9")).all())
-        self.assertTrue((checked["cycle_buffer_m"] == 150).all())
+        self.assertTrue((checked["cycle_buffer_m"] == 100).all())
         self.assertTrue((checked["rule_status"] == "outlier").all())
 
     def test_cycle_three_does_not_apply_ca_mg_or_extremes(self):

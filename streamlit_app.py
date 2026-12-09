@@ -58,7 +58,7 @@ LOF_THRESHOLD_PERCENTILE = 90.0
 ATTENTION_MARGIN = 0.0
 MIN_LOF_NEIGHBORS = 3
 TWO_CYCLE_GRID_SIZE = 10
-TWO_CYCLE_BUFFER_M = 150.0
+TWO_CYCLE_BUFFER_M = 100.0
 TWO_CYCLE_PH_DELTA_THRESHOLD = 0.9
 MIN_REGRESSION_CYCLES = 3
 AUTH_USERNAME = "brenda"
@@ -425,7 +425,7 @@ def classify(sample: pd.DataFrame, elements: list[str], radius_m: float = MAX_DI
 def cycle_rule_mode(cycle_current: int) -> tuple[str, list[str]]:
     """Define a faixa e a sequência de regras a partir do ciclo informado."""
     label = "1 ciclo" if cycle_current <= 1 else ("2 ciclos" if cycle_current == 2 else "a partir de 3 ciclos")
-    return label, ["pH/SMP", "grade espacial 10×10", "buffer fixo de 150 m", "diferença entre ciclos ±0,9"]
+    return label, ["pH/SMP", "grade espacial 10×10", "buffer fixo de 100 m", "diferença entre ciclos ±0,9"]
 
 
 def analysis_cycle_current(analysis: dict[str, object]) -> int:
@@ -457,7 +457,7 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
             f"<ul><li><strong>pH/SMP:</strong> validação química de pH acima do SMP.</li>"
             f"<li><strong>Grade:</strong> limite do SHP dividido em 10×10 células.</li>"
             f"<li><strong>Comparação:</strong> diferença absoluta maior que 0,9 entre ciclos anteriores.</li></ul>"
-            f"<p class='mono'>Buffer fixo: 150 m · LOF, regressão, Ca/Mg e quartis desativados para o teste.</p></div>"
+            f"<p class='mono'>Buffer fixo: 100 m · LOF, regressão, Ca/Mg e quartis desativados para o teste.</p></div>"
         )
     else:
         detail = (
@@ -465,11 +465,11 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
             f"<h4>{cycle_label} · {mode}</h4>"
             f"<p><strong>Ativas:</strong> somente pH/SMP e comparação espacial de pH entre ciclos.</p>"
             f"<ul><li><strong>Grade:</strong> limite do SHP dividido em 10×10 células.</li>"
-            f"<li><strong>Buffer:</strong> 150 m; buffers sobrepostos usam a média dos pontos.</li>"
+            f"<li><strong>Buffer:</strong> 100 m; buffers sobrepostos usam a média dos pontos.</li>"
             f"<li><strong>Comparação:</strong> o ciclo atual é comparado com todos os ciclos anteriores.</li>"
             f"<li><strong>Limite:</strong> diferença absoluta de pH maior que 0,9.</li>"
             f"<li><strong>pH/SMP:</strong> validação química independente de pH acima do SMP.</li></ul>"
-            f"<p class='mono'>Grade 10×10 · buffer fixo: 150 m · limite: ±0,9 pH · demais regras desativadas.</p></div>"
+            f"<p class='mono'>Grade 10×10 · buffer fixo: 100 m · limite: ±0,9 pH · demais regras desativadas.</p></div>"
         )
     return {
         "label": cycle_label,
@@ -2070,7 +2070,7 @@ def main():
         st.caption("Modo de teste ativo: somente pH/SMP e comparação entre ciclos; LOF e regressão desativados.")
         cycle_mode, cycle_sequence = cycle_rule_mode(int(cycle_current))
         st.caption(f"Fluxo selecionado: {cycle_mode} · {' → '.join(cycle_sequence)}")
-        st.markdown("<p class='lead' style='font-size:12px'>O teste compara o pH atual com todos os ciclos anteriores na grade 10×10. Usa buffers fixos de 150 m, média nas áreas de sobreposição e limite de diferença absoluta de 0,9. A validação pH/SMP permanece independente; LOF, regressão, Ca/Mg e quartis ficam desativados. A consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
+        st.markdown("<p class='lead' style='font-size:12px'>O teste compara o pH atual com todos os ciclos anteriores na grade 10×10. Usa buffers fixos de 100 m, média nas áreas de sobreposição e limite de diferença absoluta de 0,9. A validação pH/SMP permanece independente; LOF, regressão, Ca/Mg e quartis ficam desativados. A consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
         available = bool(st.session_state.analyses)
         consolidated_data = export_consolidated([(a["result"], a["polygons"]) for a in st.session_state.analyses]) if available else b""
         with c5:
