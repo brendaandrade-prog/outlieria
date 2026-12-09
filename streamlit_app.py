@@ -424,11 +424,8 @@ def classify(sample: pd.DataFrame, elements: list[str], radius_m: float = MAX_DI
 
 def cycle_rule_mode(cycle_current: int) -> tuple[str, list[str]]:
     """Define a faixa e a sequência de regras a partir do ciclo informado."""
-    if cycle_current <= 1:
-        return "1 ciclo", ["pH/SMP", "Ca/Mg", "quartis regionais"]
-    if cycle_current == 2:
-        return "2 ciclos", ["pH/SMP", "Ca/Mg", "grade espacial 10×10", "buffer adaptativo"]
-    return "a partir de 3 ciclos", ["pH/SMP", "grade espacial 10×10", "buffer adaptativo", "LOF", "regressão"]
+    label = "1 ciclo" if cycle_current <= 1 else ("2 ciclos" if cycle_current == 2 else "a partir de 3 ciclos")
+    return label, ["pH/SMP", "grade espacial 10×10", "buffer fixo de 150 m", "diferença entre ciclos ±0,7"]
 
 
 def analysis_cycle_current(analysis: dict[str, object]) -> int:
@@ -456,33 +453,22 @@ def cycle_rule_card(cycle_current: int, radius_m: float) -> dict[str, str]:
         detail = (
             f"<div class='cycle-rule-popover'><div class='section-kicker'>regras do ciclo informado</div>"
             f"<h4>{cycle_label} · {mode}</h4>"
-            f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg e quartis regionais.</p>"
+            f"<p><strong>Ativas:</strong> somente pH/SMP e comparação espacial de pH.</p>"
             f"<ul><li><strong>pH/SMP:</strong> validação química de pH acima do SMP.</li>"
-            f"<li><strong>Ca/Mg:</strong> sinaliza Ca ≤ Mg no mesmo ponto.</li>"
-            f"<li><strong>Quartis:</strong> valor fora de Q1 − 1,5×IQR ou Q3 + 1,5×IQR na região do raio.</li></ul>"
-            f"<p class='mono'>LOF e regressão ficam reservados para a partir do 3º ciclo · raio configurado: {float(radius_m):g} m.</p></div>"
-        )
-    elif cycle_current == 2:
-        detail = (
-            f"<div class='cycle-rule-popover'><div class='section-kicker'>regras do ciclo informado</div>"
-            f"<h4>{cycle_label} · {mode}</h4>"
-            f"<p><strong>Ativas:</strong> pH/SMP, Ca/Mg e comparação por grade entre ciclos.</p>"
-            f"<ul><li><strong>Grade:</strong> limite do SHP dividido em 10×10 células.</li>"
-            f"<li><strong>Buffers:</strong> distância típica entre pontos (mediana do vizinho mais próximo); nas sobreposições é escolhido um único ponto histórico mais próximo.</li>"
-            f"<li><strong>Outlier:</strong> diferença absoluta de pH maior que 0,7 entre o ponto atual e seu correspondente histórico.</li></ul>"
-            f"<p class='mono'>Comparação célula a célula · buffer adaptativo limitado ao raio configurado · limite: ±0,7 pH.</p></div>"
+            f"<li><strong>Grade:</strong> limite do SHP dividido em 10×10 células.</li>"
+            f"<li><strong>Comparação:</strong> diferença absoluta maior que 0,7 entre ciclos.</li></ul>"
+            f"<p class='mono'>Buffer fixo: 150 m · LOF, regressão, Ca/Mg e quartis desativados para o teste.</p></div>"
         )
     else:
         detail = (
             f"<div class='cycle-rule-popover'><div class='section-kicker'>regras do ciclo informado</div>"
             f"<h4>{cycle_label} · {mode}</h4>"
-            f"<p><strong>Ativas:</strong> pH/SMP, grade 10×10 com buffer adaptativo, LOF espacial e regressão temporal espacial.</p>"
-            f"<ul><li><strong>Grade:</strong> limite do SHP dividido em 10×10 células; o pH histórico é localizado pelo ponto mais próximo.</li>"
-            f"<li><strong>Buffer:</strong> calculado pela mediana da distância entre vizinhos mais próximos, limitado ao raio configurado.</li>"
-            f"<li><strong>LOF:</strong> mínimo de {MIN_LOF_NEIGHBORS} vizinhos, por elemento e profundidade.</li>"
-            f"<li><strong>Regressão:</strong> mínimo de {MIN_REGRESSION_CYCLES} ciclos relacionados pela coordenada.</li>"
+            f"<p><strong>Ativas:</strong> somente pH/SMP e comparação espacial de pH entre ciclos.</p>"
+            f"<ul><li><strong>Grade:</strong> limite do SHP dividido em 10×10 células.</li>"
+            f"<li><strong>Buffer:</strong> 150 m para localizar o ponto histórico mais próximo.</li>"
+            f"<li><strong>Comparação:</strong> diferença absoluta de pH maior que 0,7 entre ciclos.</li>"
             f"<li><strong>pH/SMP:</strong> validação química independente de pH acima do SMP.</li></ul>"
-            f"<p class='mono'>Raio espacial configurado: {float(radius_m):g} m · sequência: {sequence_label}.</p></div>"
+            f"<p class='mono'>Comparação célula a célula · buffer fixo: 150 m · limite: ±0,7 pH · demais regras desativadas.</p></div>"
         )
     return {
         "label": cycle_label,
@@ -581,34 +567,6 @@ def _buffer_grid_values(points: pd.DataFrame, centers: np.ndarray, element: str 
     return values
 
 
-def _adaptive_buffer_m(points: pd.DataFrame, fallback_m: float) -> float:
-    """Calcula o buffer pela distância típica entre pontos válidos.
-
-    Usa a mediana da distância do vizinho mais próximo, limitada ao raio
-    configurado. Com um único ponto não existe distância observável; nesse
-    caso, o raio informado pelo usuário é o fallback explícito.
-    """
-    fallback = validate_radius(fallback_m)
-    if points is None or points.empty or not {"longitude", "latitude"}.issubset(points.columns):
-        return fallback
-    coordinates = points[["longitude", "latitude"]].copy()
-    coordinates["longitude"] = pd.to_numeric(coordinates["longitude"], errors="coerce")
-    coordinates["latitude"] = pd.to_numeric(coordinates["latitude"], errors="coerce")
-    coordinates = coordinates.dropna().drop_duplicates()
-    if len(coordinates) < 2:
-        return fallback
-    values = coordinates.to_numpy(dtype=float)
-    nearest_distances = []
-    for position, coordinate in enumerate(values):
-        distances = haversine_vector(coordinate[0], coordinate[1], values[:, 0], values[:, 1])
-        distances[position] = np.inf
-        nearest_distances.append(float(np.min(distances)))
-    typical_distance = float(np.nanmedian(nearest_distances))
-    if not math.isfinite(typical_distance) or typical_distance <= 0:
-        return fallback
-    return min(fallback, typical_distance)
-
-
 def _buffer_value_at_point(points: pd.DataFrame, longitude: float, latitude: float, buffer_m: float | None = None) -> float:
     """Retorna um único valor histórico correspondente ao ponto-alvo.
 
@@ -637,9 +595,9 @@ def apply_two_cycle_spatial_rule(
 ) -> pd.DataFrame:
     """Compara pH entre o ciclo atual e o histórico usando a grade 10×10.
 
-    A grade organiza o espaço e o buffer é calculado pela distância típica
-    entre os pontos válidos, sem misturar valores. O valor atual é o próprio
-    ponto e o histórico é o ponto mais próximo na mesma posição.
+    A grade organiza o espaço e o buffer fixo de 150 m localiza os candidatos,
+    sem misturar valores. O valor atual é o próprio ponto e o histórico é o
+    ponto mais próximo na mesma posição.
     Diferença absoluta superior a 0,7 sinaliza o ponto.
     """
     frame = result.copy()
@@ -705,10 +663,7 @@ def apply_two_cycle_spatial_rule(
         historical_target = historical_target.dropna(subset=["value_numeric", "longitude", "latitude"])
         if current_points.empty or historical_target.empty:
             continue
-        buffer_m = _adaptive_buffer_m(
-            pd.concat([current_points[["longitude", "latitude"]], historical_target[["longitude", "latitude"]]], ignore_index=True),
-            radius_m,
-        )
+        buffer_m = TWO_CYCLE_BUFFER_M
         frame.at[index, "cycle_buffer_m"] = buffer_m
         cache_key = (polygon_index, target_crop, depth, previous_year, "PH", round(buffer_m, 6))
         centers_current, values_current = surface(
@@ -741,7 +696,7 @@ def apply_two_cycle_spatial_rule(
 
 
 def apply_cycle_rules(result: pd.DataFrame, cycle_current: int, radius_m: float = MAX_DISTANCE_M, reference_sample: pd.DataFrame | None = None, polygons: list[PolygonRecord] | None = None) -> pd.DataFrame:
-    """Aplica regras de Ca/Mg, pH/SMP e a regra adequada ao número de ciclos."""
+    """Aplica somente as validações de pH no modo de teste entre ciclos."""
     frame = result.copy()
     mode, _ = cycle_rule_mode(cycle_current)
     frame["cycle_current"] = int(cycle_current)
@@ -751,26 +706,12 @@ def apply_cycle_rules(result: pd.DataFrame, cycle_current: int, radius_m: float 
     # para clientes com mais de dois ciclos, antes do LOF/regressão.
     frame = apply_ph_smp_validation(frame)
     frame["cycle_buffer_m"] = np.nan
-    frame["extreme_status"] = ""
-    if cycle_current <= 2:
-        frame = apply_ca_mg_rule(frame)
-        if cycle_current == 2 and reference_sample is not None:
-            frame = apply_two_cycle_spatial_rule(frame, reference_sample, radius_m, polygons=polygons)
-        else:
-            frame = apply_quartile_values_rule(frame, radius_m)
-        ca_alert = frame["ca_mg_status"].astype(str).ne("")
-        change_alert = frame.get("cycle_change_status", pd.Series("", index=frame.index)).astype(str).ne("")
-        extreme_alert = frame["extreme_status"].astype(str).ne("")
-        ph_smp_alert = frame.get("ph_smp_status", pd.Series("", index=frame.index)).astype(str).eq("anomalia: pH > SMP")
-        frame.loc[ca_alert | extreme_alert | change_alert | ph_smp_alert, "rule_status"] = "outlier"
-    else:
-        frame["ca_mg_status"] = "não aplicado: ciclo atual a partir do 3º"
-        frame["extreme_status"] = "não aplicado: ciclo atual a partir do 3º"
-        if reference_sample is not None:
-            frame = apply_two_cycle_spatial_rule(frame, reference_sample, radius_m, polygons=polygons)
-        change_alert = frame.get("cycle_change_status", pd.Series("", index=frame.index)).astype(str).ne("")
-        ph_smp_alert = frame.get("ph_smp_status", pd.Series("", index=frame.index)).astype(str).eq("anomalia: pH > SMP")
-        frame.loc[change_alert & ~ph_smp_alert, "rule_status"] = "outlier"
+    frame["ca_mg_status"] = "não aplicado: teste somente pH"
+    frame["extreme_status"] = "não aplicado: teste somente pH"
+    if reference_sample is not None:
+        frame = apply_two_cycle_spatial_rule(frame, reference_sample, radius_m, polygons=polygons)
+    change_alert = frame.get("cycle_change_status", pd.Series("", index=frame.index)).astype(str).ne("")
+    frame.loc[change_alert, "rule_status"] = "outlier"
     return frame
 
 
@@ -1404,48 +1345,24 @@ def process_source_bytes(original_bytes: bytes, shp_bytes: bytes, radius_m: floa
         raise ValueError("Nenhum elemento numérico elegível foi encontrado para a análise.")
     result, _, _ = classify(sample, elements, radius_m)
     result = locate_ibge(result)
-    lof_result = run_spatial_lof(sample, elements, radius_m, farm_wide=farm_wide) if cycle_current >= 3 else pd.DataFrame()
-    if lof_result.empty:
-        result["ml_status"] = "não aplicado" if cycle_current < 3 else "dados insuficientes"
-        result["ml_score"] = np.nan
-        result["ml_neighbor_count"] = np.nan
-        result["ml_k_effective"] = np.nan
-        result["ml_radius_m"] = radius_m
-        result["ml_rule"] = (f"LOF não aplicado: reservado para a partir do 3º ciclo; raio={radius_m:g} m"
-                              if cycle_current < 3 else f"LOF não calculado; mínimo={MIN_LOF_NEIGHBORS}; raio={radius_m:g} m")
-        result["ml_mean_distance_m"] = np.nan
-        result["ml_regional_median"] = np.nan
-        result["ml_reference_scope"] = "não aplicado antes do 3º ciclo; sem pareamento por ID"
-        result["ml_historical_percentile"] = np.nan
-        result["ml_historical_distribution_shift"] = np.nan
-        result["ml_current_cohort_shift"] = np.nan
-    else:
-        lof_columns = ["sample_index", "element", "ml_score", "ml_status", "ml_neighbor_count", "ml_k_effective", "ml_radius_m", "ml_rule", "ml_mean_distance_m", "ml_regional_median", "ml_reference_scope", "ml_historical_percentile", "ml_historical_distribution_shift", "ml_current_cohort_shift"]
-        result = result.merge(lof_result[lof_columns], on=["sample_index", "element"], how="left")
-        result["ml_status"] = result["ml_status"].fillna("dados insuficientes")
-    result["ml_radius_m"] = result["ml_radius_m"].fillna(radius_m)
-    result["ml_rule"] = result["ml_rule"].fillna(
-        f"LOF não aplicado: reservado para a partir do 3º ciclo; raio={radius_m:g} m"
-        if cycle_current < 3 else f"LOF não calculado; mínimo={MIN_LOF_NEIGHBORS}; raio={radius_m:g} m"
-    )
-    try:
-        regression_result = run_spatial_regression(
-            sample, elements, radius_m, farm_wide=farm_wide,
-            minimum_cycles=MIN_REGRESSION_CYCLES,
-        ) if cycle_current >= 3 else pd.DataFrame()
-    except Exception:
-        regression_result = pd.DataFrame()
-    if regression_result.empty:
-        result["reg_status"] = "não aplicado" if cycle_current < 3 else "dados insuficientes"
-        result["reg_prediction"] = np.nan
-        result["reg_residual"] = np.nan
-        result["reg_score"] = np.nan
-        result["reg_cycles"] = 0
-        result["reg_rule"] = f"Regressão não aplicada antes do 3º ciclo; raio={radius_m:g} m"
-    else:
-        result = result.merge(regression_result, on=["sample_index", "element"], how="left")
-        result["reg_status"] = result["reg_status"].fillna("dados insuficientes")
-    result["reg_rule"] = result["reg_rule"].fillna(f"Regressão não calculada; mínimo={MIN_REGRESSION_CYCLES} ciclos; raio={radius_m:g} m")
+    result["ml_status"] = "não aplicado: teste somente pH"
+    result["ml_score"] = np.nan
+    result["ml_neighbor_count"] = np.nan
+    result["ml_k_effective"] = np.nan
+    result["ml_radius_m"] = radius_m
+    result["ml_rule"] = "LOF desativado no modo de teste somente pH"
+    result["ml_mean_distance_m"] = np.nan
+    result["ml_regional_median"] = np.nan
+    result["ml_reference_scope"] = "LOF desativado no modo de teste somente pH"
+    result["ml_historical_percentile"] = np.nan
+    result["ml_historical_distribution_shift"] = np.nan
+    result["ml_current_cohort_shift"] = np.nan
+    result["reg_status"] = "não aplicado: teste somente pH"
+    result["reg_prediction"] = np.nan
+    result["reg_residual"] = np.nan
+    result["reg_score"] = np.nan
+    result["reg_cycles"] = 0
+    result["reg_rule"] = "Regressão desativada no modo de teste somente pH"
     result["final_status"] = result.apply(combine_detection, axis=1)
     result = apply_ph_smp_validation(result)
     result = apply_cycle_rules(result, cycle_current, radius_m, reference_sample=sample, polygons=polygons)
@@ -2144,13 +2061,10 @@ def main():
             radius_m = st.number_input("Raio (m)", min_value=1.0, max_value=100000.0, value=active_radius, step=10.0, format="%.0f", help="Raio usado para localizar vizinhos.", key="radius_m")
         with c4:
             cycle_current = st.number_input("Ciclo atual", min_value=1, max_value=100, value=1, step=1, format="%d", help="Número do ciclo atual da fazenda.", key="cycle_current")
-        if not LOF_AVAILABLE:
-            st.caption("LOF indisponível até a instalação do scikit-learn pelo requirements.txt.")
-        else:
-            st.caption(f"LOF espacial ativo automaticamente: mínimo de {MIN_LOF_NEIGHBORS} vizinhos em toda a fazenda, sem misturar profundidade.")
+        st.caption("Modo de teste ativo: somente pH/SMP e comparação entre ciclos; LOF e regressão desativados.")
         cycle_mode, cycle_sequence = cycle_rule_mode(int(cycle_current))
         st.caption(f"Fluxo selecionado: {cycle_mode} · {' → '.join(cycle_sequence)}")
-        st.markdown("<p class='lead' style='font-size:12px'>O raio informado neste campo controla dinamicamente os vizinhos de cada ponto. A partir do 3º ciclo, o valor é aplicado por elemento e profundidade em toda a fazenda, ignorando limites entre lavouras. O ciclo informado define a sequência de análises; a consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
+        st.markdown("<p class='lead' style='font-size:12px'>O teste compara o pH entre ciclos na grade 10×10, usando buffer fixo de 150 m e limite de diferença absoluta de 0,7. A validação pH/SMP permanece independente; LOF, regressão, Ca/Mg e quartis ficam desativados. A consolidação usa somente a profundidade 0–10 cm.</p>", unsafe_allow_html=True)
         available = bool(st.session_state.analyses)
         consolidated_data = export_consolidated([(a["result"], a["polygons"]) for a in st.session_state.analyses]) if available else b""
         with c5:

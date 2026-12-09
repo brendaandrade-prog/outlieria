@@ -236,36 +236,30 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertEqual(app.cycle_rule_mode(1)[0], "1 ciclo")
         self.assertEqual(app.cycle_rule_mode(2)[0], "2 ciclos")
         self.assertEqual(app.cycle_rule_mode(3)[0], "a partir de 3 ciclos")
-        self.assertNotIn("regressão", app.cycle_rule_mode(2)[1])
-        self.assertNotIn("LOF", app.cycle_rule_mode(2)[1])
-        self.assertIn("LOF", app.cycle_rule_mode(3)[1])
-        self.assertIn("regressão", app.cycle_rule_mode(3)[1])
+        self.assertNotIn("regressão", app.cycle_rule_mode(3)[1])
+        self.assertNotIn("LOF", app.cycle_rule_mode(3)[1])
         self.assertIn("grade espacial 10×10", app.cycle_rule_mode(3)[1])
-        self.assertIn("buffer adaptativo", app.cycle_rule_mode(3)[1])
+        self.assertIn("buffer fixo de 150 m", app.cycle_rule_mode(3)[1])
+        self.assertIn("diferença entre ciclos ±0,7", app.cycle_rule_mode(3)[1])
 
     def test_cycle_rule_card_reflects_the_informed_cycle(self):
         first_cycle = app.cycle_rule_card(1, 300)
         third_cycle = app.cycle_rule_card(3, 450)
         self.assertEqual(first_cycle["label"], "1º ciclo")
-        self.assertEqual(first_cycle["summary"], "pH/SMP + Ca/Mg + quartis regionais")
-        self.assertIn("Ca/Mg", first_cycle["details"])
-        self.assertIn("Q1", first_cycle["details"])
-        self.assertNotIn("LOF espacial", first_cycle["details"])
+        expected_summary = "pH/SMP + grade espacial 10×10 + buffer fixo de 150 m + diferença entre ciclos ±0,7"
+        self.assertEqual(first_cycle["summary"], expected_summary)
+        self.assertIn("somente pH/SMP", first_cycle["details"])
+        self.assertIn("Buffer fixo: 150 m", first_cycle["details"])
+        self.assertIn("LOF, regressão", first_cycle["details"])
         self.assertEqual(third_cycle["label"], "3º ciclo")
-        self.assertEqual(third_cycle["summary"], "pH/SMP + grade espacial 10×10 + buffer adaptativo + LOF + regressão")
-        self.assertIn("mediana da distância", third_cycle["details"])
-        self.assertIn("mínimo de 3 vizinhos", third_cycle["details"])
-        self.assertIn("450 m", third_cycle["details"])
+        self.assertEqual(third_cycle["summary"], expected_summary)
+        self.assertIn("Buffer:", third_cycle["details"])
+        self.assertNotIn("regressão", third_cycle["details"])
+        self.assertIn("150 m", third_cycle["details"])
 
-    def test_adaptive_buffer_uses_typical_distance_between_points(self):
-        points = pd.DataFrame([
-            {"longitude": -50.0000, "latitude": -20.0000},
-            {"longitude": -49.9990, "latitude": -20.0000},
-            {"longitude": -49.9980, "latitude": -20.0000},
-        ])
-        buffer_m = app._adaptive_buffer_m(points, 450)
-        self.assertGreater(buffer_m, 90)
-        self.assertLess(buffer_m, 130)
+    def test_ph_cycle_buffer_and_delta_are_fixed_for_the_test(self):
+        self.assertEqual(app.TWO_CYCLE_BUFFER_M, 150.0)
+        self.assertEqual(app.TWO_CYCLE_PH_DELTA_THRESHOLD, 0.7)
 
     def test_ph_above_smp_is_anomalia_quimica_after_two_cycles(self):
         result = pd.DataFrame([
@@ -283,7 +277,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
         result = pd.DataFrame([{"cycle_current": 3}])
         self.assertEqual(app.analysis_cycle_current({"result": result}), 3)
 
-    def test_cycle_one_applies_ca_mg_and_quartile_rules(self):
+    def test_cycle_one_does_not_apply_non_ph_rules(self):
         result = pd.DataFrame([
             {"sample_index": 1, "element": "CA", "value": 4.0},
             {"sample_index": 1, "element": "MG", "value": 5.0},
@@ -295,12 +289,9 @@ class OutlieriaSpatialTests(unittest.TestCase):
             {"sample_index": 4, "element": "PH", "value": 30.0},
         ])
         checked = app.apply_cycle_rules(result, 1)
-        ca_row = checked[(checked.sample_index == 1) & (checked.element == "CA")].iloc[0]
-        ph_row = checked[(checked.sample_index == 4) & (checked.element == "PH")].iloc[0]
-        self.assertEqual(ca_row["rule_status"], "outlier")
-        self.assertEqual(ca_row["ca_mg_status"], "outlier: Ca <= Mg")
-        self.assertEqual(ph_row["rule_status"], "outlier")
-        self.assertIn("quartil", ph_row["extreme_status"])
+        self.assertTrue((checked["rule_status"] == "").all())
+        self.assertTrue(checked["ca_mg_status"].str.contains("somente pH").all())
+        self.assertTrue(checked["extreme_status"].str.contains("somente pH").all())
 
     def test_cycle_two_uses_grid_buffers_and_flags_ph_delta_above_point_seven(self):
         current = pd.DataFrame([
@@ -330,7 +321,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
         self.assertIn("limite ±0,7", checked.loc[0, "cycle_change_status"])
         self.assertEqual(checked.loc[0, "rule_status"], "outlier")
 
-    def test_cycle_three_applies_ph_grid_and_adaptive_buffer(self):
+    def test_cycle_three_applies_ph_grid_and_fixed_buffer(self):
         current = pd.DataFrame([
             {"sample_index": 1, "crop": "L03", "polygon_index": 0, "element": "PH", "depth": "0-10 cm", "value": 6.0, "longitude": -50.0000, "latitude": -20.0000},
             {"sample_index": 2, "crop": "L03", "polygon_index": 0, "element": "PH", "depth": "0-10 cm", "value": 6.0, "longitude": -49.9990, "latitude": -20.0000},
@@ -342,8 +333,7 @@ class OutlieriaSpatialTests(unittest.TestCase):
         boundary = Polygon([(-50.002, -20.002), (-49.997, -20.002), (-49.997, -19.998), (-50.002, -19.998)])
         checked = app.apply_cycle_rules(current, 3, radius_m=450, reference_sample=historical, polygons=[app.PolygonRecord(boundary, 1.0)])
         self.assertTrue((checked["cycle_change_status"].astype(str).str.contains("limite ±0,7")).all())
-        self.assertTrue((checked["cycle_buffer_m"] > 90).all())
-        self.assertTrue((checked["cycle_buffer_m"] < 130).all())
+        self.assertTrue((checked["cycle_buffer_m"] == 150).all())
         self.assertTrue((checked["rule_status"] == "outlier").all())
 
     def test_cycle_three_does_not_apply_ca_mg_or_extremes(self):
